@@ -5,8 +5,7 @@
 
 ## 新增型号
 
-1. 在 `config/<model>/` 准备 4 个参数 YAML（格式参考现有型号；
-   若有该型号的 vendor URDF，可参考 `scripts/generate_from_vendor.py` 的提取逻辑）：
+1. 在 `config/<model>/` 准备 4 个参数 YAML（格式参考现有型号）：
    - `default_kinematics.yaml` — 关节原点/轴 + `flange_offset`（以 `docs/robot_dh_params.md` 的 Joint6 d 为准）
    - `joint_limits.yaml` — 关节限位
    - `physical_parameters.yaml` — 质量/质心/惯量

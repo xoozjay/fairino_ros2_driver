@@ -17,7 +17,6 @@ config/<model>/              每型号 4 个参数文件
                              └─ visual_parameters.yaml    可视/碰撞 mesh
 meshes/<model>/              各型号 mesh（来自 vendor）
 launch/view_robot.launch.py  RViz 可视化（model/tf_prefix 参数）
-scripts/generate_from_vendor.py  一次性迁移工具（见下）
 ```
 
 ## 使用
@@ -44,7 +43,7 @@ fairino3_v6, fairino3_mt_v6, fairino5_v6, fairino10_v6, fairino16_v6,
 fairino20_v6, fairino30_v6, fr3wml, fr3wms, fr5wm
 
 新增型号：在 `config/<model>/` 放 4 个参数文件、在 `meshes/<model>/` 放 mesh（格式同
-`scripts/generate_from_vendor.py` 的输出），宏无需改动。
+现有型号），宏无需改动。
 
 `config/*.yaml` 与 `urdf/fr_macro.xacro` 是数据源头，改参数直接改它们；`references/fairino_vendor/`
 只是提取时的只读基线。
@@ -62,8 +61,7 @@ fairino20_v6, fairino30_v6, fr3wml, fr3wms, fr5wm
 | `wrist3_Link`（FR* 系列大写） | `wrist_3_link` |
 | 断链的 `tool_Link`/`gripper_Link`（FR* 系列） | 由 `flange` + `tool0` 取代 |
 
-数值（关节原点、限位、质量、惯量、mesh 路径）与 vendor 完全等价，已脚本化逐项校验。
-重新生成：`scripts/generate_from_vendor.py --help`。
+数值（关节原点、限位、质量、惯量、mesh 路径）提取时与 vendor 逐项比对一致。
 
 ## 许可
 
