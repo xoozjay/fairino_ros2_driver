@@ -166,7 +166,6 @@ TEST(ServoSender, StartStreamStopInOrder)
   EXPECT_NE(c.lastServoJ().find("<param><value><double>0.005000</double></value></param>"),
     std::string::npos);                                   // cmdT = configured period
   EXPECT_EQ(c.servoJFirstJoints(), (std::vector<double>{1.5, 1.5, 9, 10, 11}));
-  EXPECT_EQ(s.stats().sent, 5u);
 }
 
 TEST(ServoSender, PrefillStandsStillAtTheInitialPositionBeforeAnyCommand)
@@ -193,7 +192,6 @@ TEST(ServoSender, EveryCommandIsSentOnceInOrder)
   ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 50;}));
   s.stop();
   EXPECT_EQ(c.servoJFirstJoints(), expected);   // none skipped, none repeated
-  EXPECT_EQ(s.stats().overflows, 0u);
 }
 
 TEST(ServoSender, SlowCallsAreCaughtUpNotSkipped)
@@ -210,11 +208,10 @@ TEST(ServoSender, SlowCallsAreCaughtUpNotSkipped)
   }
   ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 15;}, 3000));
   s.stop();
-  EXPECT_EQ(c.servoJFirstJoints(), expected);
-  EXPECT_GE(s.stats().max_backlog, 2u);      // it did fall behind, and recovered the order
+  EXPECT_EQ(c.servoJFirstJoints(), expected);  // it fell behind and recovered the order
 }
 
-TEST(ServoSender, FullHostQueueRefusesAndCounts)
+TEST(ServoSender, FullHostQueueRefuses)
 {
   Controller c;
   c.delayServoJ(2);                          // slower than the burst below, which takes microseconds
@@ -227,7 +224,6 @@ TEST(ServoSender, FullHostQueueRefusesAndCounts)
   }
   EXPECT_GE(accepted, 60);
   EXPECT_LE(accepted, 68);                   // capacity 64 (+ the few the thread already took)
-  EXPECT_EQ(s.stats().overflows, static_cast<uint64_t>(120 - accepted));
   ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= accepted;}, 5000));
   s.stop();
   EXPECT_EQ(c.servoJFirstJoints(), expected);  // what was accepted is delivered completely
@@ -242,8 +238,7 @@ TEST(ServoSender, HaltDiscardsWhatIsQueuedAndSendsNothingMore)
   for (int i = 1; i <= 10; ++i) {ASSERT_TRUE(s.enqueue(joint1(i)));}
   std::this_thread::sleep_for(20ms);         // the first prefill call is in flight
   s.halt();
-  ASSERT_TRUE(waitUntil([&] {return s.stats().suppressed >= 10;}));
-  std::this_thread::sleep_for(150ms);
+  std::this_thread::sleep_for(150ms);        // the call in flight returns, then the halt discards
   const int frozen = c.servoJCount();
   EXPECT_LE(frozen, 2);                      // at most the prefill calls that were already going
   std::this_thread::sleep_for(100ms);
@@ -255,18 +250,16 @@ TEST(ServoSender, HaltDiscardsWhatIsQueuedAndSendsNothingMore)
   for (const double x : c.servoJFirstJoints()) {EXPECT_EQ(x, 0);}  // only the prefill got out
 }
 
-TEST(ServoSender, ControllerRejectionIsCountedNotFatal)
+TEST(ServoSender, ControllerRejectionIsNotFatal)
 {
   Controller c;
   c.setServoJAnswer(112);
   ServoSender s("127.0.0.1", c.port(), opts(5));
   ASSERT_TRUE(s.start(joint1(0)).ok());
   for (int i = 0; i < 5; ++i) {s.enqueue(joint1(i));}
-  ASSERT_TRUE(waitUntil([&] {return s.stats().rejected >= 5;}));
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 5;}));
   EXPECT_TRUE(s.running());                  // an error code is not a communication failure
   EXPECT_EQ(s.commError(), ApiError::None);
-  EXPECT_EQ(s.stats().last_rejection, 112);
-  EXPECT_EQ(s.stats().sent, 0u);
   s.stop();
 }
 
@@ -327,20 +320,6 @@ TEST(ServoSender, BadInputsAreRefused)
   ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 3;}));
   s.stop();
   EXPECT_EQ(c.servoJFirstJoints(), (std::vector<double>{5, 6, 7}));  // the bad ones never went out
-}
-
-TEST(ServoSender, CallTimingIsMeasured)
-{
-  Controller c;
-  c.delayServoJ(20);
-  ServoSender s("127.0.0.1", c.port(), opts(5));
-  ASSERT_TRUE(s.start(joint1(0)).ok());
-  for (int i = 0; i < 4; ++i) {s.enqueue(joint1(i));}
-  ASSERT_TRUE(waitUntil([&] {return s.stats().calls >= 4;}, 3000));
-  s.stop();
-  const auto st = s.stats();
-  EXPECT_GE(st.mean_call_us, 18000.0);
-  EXPECT_GE(st.max_call_us, 19000u);
 }
 
 // ---- drift compensation ----------------------------------------------------------------------
@@ -453,13 +432,11 @@ TEST(ServoSender, TrimmedSendsStayOnThePolylineOfTheCommands)
     std::this_thread::sleep_until(t0 + 2ms * i);
     ASSERT_TRUE(s.enqueue(joint1(i % 2)));
   }
-  EXPECT_DOUBLE_EQ(s.stats().trim_ppm, DepthLoop::kMaxTrimPpm);
   s.stop();
   for (const double v : c.servoJFirstJoints()) {
     EXPECT_GE(v, -1e-6);
     EXPECT_LE(v, 1.0 + 1e-6);
   }
-  EXPECT_LE(s.stats().max_backlog, 5u);      // the sender keeps up with the producer in the long run
 }
 
 TEST(ServoSender, RealtimePriorityIsOptionalAndNeverFatal)
@@ -475,7 +452,7 @@ TEST(ServoSender, RealtimePriorityIsOptionalAndNeverFatal)
   ServoSender rt("127.0.0.1", c.port(), o);
   ASSERT_TRUE(rt.start(joint1(0)).ok());
   for (int i = 0; i < 5; ++i) {ASSERT_TRUE(rt.enqueue(joint1(i)));}
-  ASSERT_TRUE(waitUntil([&] {return rt.stats().sent >= 5;}));
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 5;}));
   rt.stop();
   std::cout << "SCHED_FIFO granted: " << rt.realtimeGranted() << "\n";
 
@@ -483,7 +460,7 @@ TEST(ServoSender, RealtimePriorityIsOptionalAndNeverFatal)
   EXPECT_THROW(ServoSender("127.0.0.1", c.port(), o).start(joint1(0)), std::invalid_argument);
 }
 
-TEST(ServoSender, WithoutDepthInformationTheTrimStaysZeroAndTheStreamIsUntouched)
+TEST(ServoSender, WithoutDepthInformationTheStreamIsUntouched)
 {
   Controller c;
   ServoSenderOptions o = opts(2, 1);
@@ -497,7 +474,6 @@ TEST(ServoSender, WithoutDepthInformationTheTrimStaysZeroAndTheStreamIsUntouched
   }
   ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 31;}));
   s.stop();
-  EXPECT_EQ(s.stats().trim_ppm, 0.0);
   EXPECT_EQ(c.servoJFirstJoints(), expected);
 }
 
@@ -550,15 +526,10 @@ TEST(Simulator, ServoJMovesJointOneAndBack)
   ramp(home[0] + 8.0, home[0]);
   const double back = position();
   const auto ended = sender.stop();
-  const auto stats = sender.stats();
 
   std::cout << "joint1 home=" << home[0] << " moved=" << moved << " back=" << back
-            << "  sent=" << stats.sent << " rejected=" << stats.rejected
-            << " max_backlog=" << stats.max_backlog << " max_mc_queue_len=" << max_queue
-            << " mean_call_us=" << stats.mean_call_us << " ServoMoveEnd code=" << ended.code << "\n";
+            << " max_mc_queue_len=" << max_queue << " ServoMoveEnd code=" << ended.code << "\n";
   EXPECT_EQ(sender.commError(), ApiError::None);
-  EXPECT_EQ(stats.rejected, 0u);
-  EXPECT_EQ(stats.overflows, 0u);
   EXPECT_NEAR(moved, home[0] + 8.0, 1.0);
   EXPECT_NEAR(back, home[0], 0.5);
   EXPECT_LE(max_queue, 10) << "firmware queue should stay near the prefill depth";

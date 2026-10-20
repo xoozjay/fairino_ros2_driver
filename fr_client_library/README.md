@@ -39,7 +39,7 @@
 | `http_connection.hpp` | XML-RPC 的 HTTP/1.1 长连接（poll 超时、遵守 `Connection: close`） |
 | `robot_api.hpp` | 类型化 XML-RPC 调用（驱动用到的那些），参数形状按 SDK 3.8.4；不含使能、模式、负载、工具等由操作者设置的调用 |
 | `instant_command.hpp` | 8080 通道（只有 STOP）：同步发送 + 按命令号等回执 |
-| `servo_sender.hpp` | 非实时发送线程：SPSC 队列 + 预填 + 按固件队列深度重采样补偿时钟偏差 + 统计 |
+| `servo_sender.hpp` | 非实时发送线程：SPSC 队列 + 预填 + 按固件队列深度重采样补偿时钟偏差 |
 | `fault_state.hpp` | 故障分级 `FaultClass`（`None`/`RobotFault`/`Estop`/`Comm`）与描述 |
 | `robot_model.hpp` | 控制器型号字符串 ↔ `fr_description` 机型对照表（10 行） |
 | `software_version.hpp` | 软件版本解析、白名单、状态帧长映射 |

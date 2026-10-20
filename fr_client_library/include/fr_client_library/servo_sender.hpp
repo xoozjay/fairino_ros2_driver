@@ -75,21 +75,6 @@ struct ServoSenderOptions
   AtRestFn at_rest;
 };
 
-struct ServoStats
-{
-  uint64_t sent = 0;        // ServoJ calls that the controller accepted (prefill included)
-  uint64_t rejected = 0;    // calls the controller answered with an error code
-  uint64_t suppressed = 0;  // commands discarded while halted
-  uint64_t overflows = 0;   // enqueue() refused because the host queue was full
-  uint64_t max_backlog = 0; // most commands ever waiting on the host
-  uint64_t calls = 0;       // ServoJ calls made
-  double mean_call_us = 0;  // mean duration of a ServoJ call
-  uint64_t max_call_us = 0;
-  int last_rejection = 0;   // error code of the most recent rejection
-  double trim_ppm = 0;      // current send period correction eps (positive: sending slower)
-  uint64_t pauses = 0;      // idle pauses so far
-};
-
 // The drift compensation's PI loop on the firmware queue depth, without clock or thread: one depth
 // sample and the time since the previous one in, eps out (positive: send slower). After a prefill
 // the depth still shows the old queue, so the loop ignores it for 0.3 / bandwidth, then seeds its
@@ -143,7 +128,7 @@ public:
   ApiError commError() const {return comm_error_.load();}
 
   // Realtime side, wait-free: the next segment. False (not queued) if the sender is not running,
-  // the value is non-finite, or the host queue is full (counted in stats().overflows; treat as a
+  // the value is non-finite, or the host queue is full (treat as a
   // communication problem).
   bool enqueue(const JointArray & joint_deg);
 
@@ -153,8 +138,6 @@ public:
   // ROBOT_FAULT / ESTOP: send nothing and discard what is queued on the host, until the next
   // start() (after the operator has cleared the fault: a fresh session and prefill).
   void halt() {halted_.store(true);}
-
-  ServoStats stats() const;
 
 private:
   using Clock = std::chrono::steady_clock;
@@ -181,19 +164,9 @@ private:
   std::atomic<bool> running_{false};
   std::atomic<bool> halted_{false};
   std::atomic<ApiError> comm_error_{ApiError::None};
-  std::atomic<uint64_t> sent_{0};
-  std::atomic<uint64_t> rejected_{0};
-  std::atomic<uint64_t> suppressed_{0};
-  std::atomic<uint64_t> overflows_{0};
-  std::atomic<uint64_t> max_backlog_{0};
-  std::atomic<uint64_t> calls_{0};
-  std::atomic<uint64_t> call_us_sum_{0};
-  std::atomic<uint64_t> max_call_us_{0};
-  std::atomic<int> last_rejection_{0};
   std::atomic<double> trim_ppm_{0};
   std::atomic<bool> rt_granted_{false};
   std::atomic<bool> paused_{false};
-  std::atomic<uint64_t> pauses_{0};
 
   // Sender thread only. window_ holds commands i, i+1, ...; the next send is at i + frac_.
   std::deque<JointArray> window_;

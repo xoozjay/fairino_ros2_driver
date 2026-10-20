@@ -23,13 +23,6 @@ bool finite(const JointArray & a)
   }
   return true;
 }
-
-void raiseTo(std::atomic<uint64_t> & max, uint64_t v)
-{
-  uint64_t cur = max.load(std::memory_order_relaxed);
-  while (v > cur && !max.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {
-  }
-}
 }  // namespace
 
 ServoSender::ServoSender(std::string ip, uint16_t port, ServoSenderOptions options)
@@ -106,49 +99,18 @@ bool ServoSender::enqueue(const JointArray & joint_deg)
   if (!running_.load(std::memory_order_relaxed) || !finite(joint_deg)) {
     return false;
   }
-  if (!queue_.push(Command{joint_deg})) {
-    overflows_.fetch_add(1, std::memory_order_relaxed);
-    return false;
-  }
-  return true;
-}
-
-ServoStats ServoSender::stats() const
-{
-  ServoStats s;
-  s.sent = sent_;
-  s.rejected = rejected_;
-  s.suppressed = suppressed_;
-  s.overflows = overflows_;
-  s.max_backlog = max_backlog_;
-  s.calls = calls_;
-  s.max_call_us = max_call_us_;
-  s.mean_call_us = s.calls == 0 ? 0.0 : static_cast<double>(call_us_sum_.load()) / s.calls;
-  s.last_rejection = last_rejection_;
-  s.trim_ppm = trim_ppm_;
-  s.pauses = pauses_;
-  return s;
+  return queue_.push(Command{joint_deg});
 }
 
 bool ServoSender::send(const JointArray & q)
 {
-  const auto t0 = Clock::now();
   const ApiStatus st = api_.servoJ(q, options_.cmd_t_ms / 1000.0);
-  const auto us = static_cast<uint64_t>(
-    std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count());
-  ++calls_;
-  call_us_sum_ += us;
-  raiseTo(max_call_us_, us);
-
   if (st.ok()) {
-    ++sent_;
     last_sent_ = q;
     have_last_sent_ = true;
   } else if (st.error == ApiError::Controller) {
     // The robot refused (e.g. a fault whose flag has not reached us yet): expected for the
     // frame in flight, not a communication failure. The caller decides from the state frame.
-    ++rejected_;
-    last_rejection_ = st.code;
   } else {
     comm_error_ = st.error;  // the API closed the connection; not retried (it may have arrived)
     return false;
@@ -257,9 +219,7 @@ void ServoSender::stream()
   while (!stop_ && comm_error_.load() == ApiError::None) {
     if (halted_) {
       while (queue_.pop(cmd)) {
-        ++suppressed_;
       }
-      suppressed_ += window_.size();
       resetStream();
       paused_ = false;
       std::this_thread::sleep_for(1ms);
@@ -295,7 +255,6 @@ void ServoSender::stream()
 
     // The window must hold command i, and i + 1 when the send falls between the two.
     const std::size_t need = primed_ ? (frac_ > 0 ? 2 : 1) : kLead;
-    const std::size_t waiting = queue_.size();
     while (window_.size() < need && queue_.pop(cmd)) {
       window_.push_back(cmd.q);
     }
@@ -319,7 +278,6 @@ void ServoSender::stream()
       starved = false;
       next_send = now;  // no debt to catch up for time spent waiting for data
     }
-    raiseTo(max_backlog_, waiting);
 
     JointArray target = window_[0];
     if (frac_ > 0) {
@@ -330,7 +288,6 @@ void ServoSender::stream()
     if (options_.at_rest && have_last_sent_ && target == last_sent_ && options_.at_rest(target)) {
       standing_ = target;   // the arm stands here: pause (sdk_quirks S18)
       paused_ = true;
-      ++pauses_;
       continue;
     }
     if (!send(target)) {
