@@ -51,7 +51,6 @@
 
 ### 杂项
 
-- [ ] 夹爪不经运动队列控制（末端 485 `AxleSensorRegWrite` 或 Modbus 直连主机），让机械臂与夹爪真正同时动 —— done when: 真机验证可行性，再决定是否立计划
 - [ ] 合入后：FK 检查改用 KDL（读 `HardwareInfo::original_xml`，删 `kinematics.hpp` 与 xacro 拼出的参数）；现实现假定关节都绕
       z 轴转，`fairino3_mt_v6` 的倾斜轴会算错 —— done when: 单独计划 done，真机偏差与现实现一致
 - [ ] 合入后：XML-RPC 改用 xmlrpc-c 编解码 + libcurl（删 `xmlrpc_codec`、`HttpConnection`）；须处理 `Content-Type: text/xml`、
