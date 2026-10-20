@@ -46,7 +46,7 @@
 
 - [ ] `fr_control.launch.py` 用 `1000 // cmd_t_ms` 算频率，`cmd_t_ms` 不整除 1000 时插件拒绝且报错指向 `update_rate_hz` —— done when: launch 直接校验
 - [ ] 临时文件名会冲突：launch 的控制器 yaml 只按 `tf_prefix` 命名，`test_trajectory_pause` 写固定 `/tmp/<ns>_controllers.yaml` —— done when: 用唯一文件名
-- [ ] 测试精简：自写 HTTP/XML-RPC 的测试随换库删除；`test_robot_state.cpp` 与头文件 `static_assert` 重复；
+- [ ] 测试精简：自写 HTTP/XML-RPC 的测试随换库删除；
       `test_srdf` 只验证能解析，抓不到 launch 配置错误 —— done when: 随换库完成
 
 ### 杂项
