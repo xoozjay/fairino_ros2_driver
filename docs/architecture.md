@@ -64,7 +64,7 @@ flowchart LR
 ```mermaid
 flowchart BT
     subgraph repo["本仓库 src/fairino_ros2_driver"]
-        lib["fr_client_library<br/>协议客户端库 + 工具 fr_probe、fr_servo_bench"]
+        lib["fr_client_library<br/>协议客户端库 + 工具 fr_probe"]
         desc["fr_description<br/>参数化 URDF 宏，10 个型号"]
         grip["gripper_dahuan_pgi140<br/>夹爪 URDF 宏"]
         drv["fr_robot_driver<br/>硬件插件、URDF ros2_control 宏、launch、控制器配置"]

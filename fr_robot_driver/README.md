@@ -78,7 +78,7 @@ ros2_control 状态接口只有 `<tf_prefix>fr_status/fault_class` 与 `<tf_pref
 
 ### 注意
 
-- **同一控制器上 20004 和 8080 都只服务一个客户端**：驱动运行时，`fr_probe`、`fr_servo_bench` 等工具收不到状态帧。
+- **同一控制器上 20004 和 8080 都只服务一个客户端**：驱动运行时，`fr_probe` 收不到状态帧。
 - 控制器管理器的 `update_rate` 必须满足 `update_rate × cmd_t_ms / 1000` 为 ≥ 1 的整数，否则插件拒绝初始化；
   更快的控制周期按整数倍抽取（500 Hz、8 ms → 每 4 个周期发 1 条）。
 - `ServoJ` 不受全局速度/加速度限制（sdk_quirks S14）：保护靠 URDF 限位、`enforce_command_limits`（真机分支默认开）

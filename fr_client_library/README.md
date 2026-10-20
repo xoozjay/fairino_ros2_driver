@@ -2,7 +2,7 @@
 
 法奥控制器的纯 C++17 客户端库，对标 `ur_client_library`。运行时不依赖 ROS
 （ament_cmake 只负责构建、安装、测试），供 `fr_robot_driver` 的硬件插件和
-`fr_probe`、`fr_servo_bench` 使用。
+`fr_probe` 使用。
 
 ## 为什么不链接 libfairino
 
@@ -62,10 +62,8 @@
 | 可执行文件 | 用途 |
 |---|---|
 | `fr_probe` | 只读：打印软件版本、状态帧字段，可监视单个字段 |
-| `fr_servo_bench` | 以状态帧 `mc_queue_len` 为指标的伺服性能测试（抖动、预填可配，可关闭时钟偏差补偿对照） |
 
-`fr_servo_bench` **会让机器人动**，必须显式 `--move`；它还会检查故障状态、使能与版本白名单。
-两者都独占控制器端口，驱动运行时连不上（见 `fr_robot_driver/README.md` 的"注意"）。
+它独占控制器端口，驱动运行时连不上（见 `fr_robot_driver/README.md` 的"注意"）。
 
 ## 测试
 
