@@ -200,16 +200,11 @@ mock 与真机分支用同一组检查：
 
 两台 FR5 对称安装（x=±0.4m，相向），演示多机隔离与初始化配置的重要性：
 
-```bash
-# 纯 FK 碰撞分析（无需 ROS 图）
-ros2 run fr_robot_driver zero_pose_collision_check.py fairino5_v6
-```
-
-- **零位**：两臂水平伸直越过中线，恰好穿过对方肩柱（FK 间隙 -0.17m）
-- **经典 ready 位** `[0,-90°,+90°]`：小臂上折后沿中线相向，尖端仅距 1cm——
+- **零位**：两臂水平伸直越过中线，穿过对方肩柱
+- **经典 ready 位** `[0,-90°,+90°]`：小臂上折后沿中线相向，尖端几乎相碰——
   单机安全的位形在多机场景**并不安全**
 - **工作台位** `[pan+90°,-90°,+90°]`（`workbench_initial_positions.yaml`）：
-  两臂折向各自台端，间隙 +0.60m ✓
+  两臂折向各自台端
 
 教训：**初始位形是场景的属性，不是机器人的属性**——`initial_positions_file`
 由单元级 launch 按场景传入。同时注意 ros2_control 本身不做碰撞检查
@@ -273,7 +268,6 @@ config/workbench_initial_positions.yaml  双机工作台初始位形
 launch/fr_control.launch.py         单机 bringup（可被单元 launch 多次 include）
 launch/dual_fr_cell.launch.py       双机工作台（含台面 rsp + RViz）
 rviz/dual_cell.rviz                 工作台可视化配置
-scripts/zero_pose_collision_check.py 纯 FK 零位碰撞分析
 ```
 
 ## 踩坑记录（本环境 Jazzy / ros2_control 4.48.1，源码在 `references/ros2_control`）

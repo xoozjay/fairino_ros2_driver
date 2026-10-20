@@ -7,7 +7,7 @@
 #   bob  : x = +0.4, yaw   0 deg (faces -x, i.e. toward alice)
 #
 # At the ZERO configuration both arms stretch across the table and end up
-# exactly inside each other's volume (scripts/zero_pose_collision_check.py);
+# inside each other's volume;
 # the workbench initial pose folds each arm up toward its own table end.
 #
 # ros2_control keeps one controller_manager per robot (namespace + tf_prefix),

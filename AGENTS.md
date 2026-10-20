@@ -35,8 +35,7 @@ ros2_control 驱动 `fr_robot_driver`、自研 C++ 客户端库 `fr_client_libra
 - 外部系统（控制器、SDK、夹爪）的行为写进 `docs/sdk_quirks.md`，每条带来源标记
 - 实验脚本与数据不入本仓库（含现场点位）；结论写进 `docs/` 时注明来源与日期范围
 - 控制器地址取 `$FR_ROBOT_IP`，未设置就问；不把真机地址写进任何文件
-- 初始位形是场景属性：单机用 `config/initial_positions.yaml`，多机单元传入场景专属文件，改布局后用
-  `zero_pose_collision_check.py` 复核
+- 初始位形是场景属性：单机用 `config/initial_positions.yaml`，多机单元传入场景专属文件
 - 实时状态（起始位形、夹爪开度、是否激活）每次用 `fr_probe` 读，不记录
 - **真机操作**：运动前向维护者确认有人在急停旁与本次允许的运动范围；控制器访问一律经
   `flock /tmp/fr_robot_<ip>.lock`；不发夹爪指令、不写负载/工具、不使能/下使能、不复位——这些只由操作者发起
