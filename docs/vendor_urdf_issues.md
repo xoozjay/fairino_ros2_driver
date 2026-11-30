@@ -22,3 +22,14 @@
   两者出自不同流水线，命名风格不一致是历史原因。
 - 迁移时的数值等价性（关节原点/轴/限位、质量/质心/惯量、mesh 路径）已逐项脚本化校验，
   见 `fr_description/README.md`。
+
+## ROS 1 `frcobot_ros` V5 机型迁移问题记录
+
+`fairino3_v5`、`fairino5_v5`、`fairino10_v5` 迁移自上游 ROS 1 [frcobot_ros](https://github.com/FAIR-INNOVATION/frcobot_ros)，其原有 URDF 存在以下问题并在规范化时一并处理：
+
+| 上游问题 | 涉及文件 | 新包中的处理 |
+|---|---|---|
+| `tool_Link.STL` 为 84 字节空 STL，且 `tool` fixed joint 挂在其下 | `fr3v5.urdf` | 丢弃 `tool_Link.STL`，由宏的 `flange` + `tool0` 替代 |
+| 非 DH 连杆坐标系、`d1=0.155`（真机为 `0.152`）、`j6` 旋转 `ry=2.268928`；`shoulder_Link.STL` 按 J2 坐标系导出 | `fr5_robot.urdf` | 运动学按 3.8.4.2 真机黑盒实测的 DH 参数重建；各连杆 visual/collision 原点与惯量旋转/平移对齐到规范 DH 坐标系 |
+| `upperarm_Link`/`forearm_Link`/`wrist1_Link` 惯量明显为同一子装配体复制数据（未修正源参数） | `fr5_robot.urdf` | 按原点变换保留数值，仅作坐标系对齐 |
+| 非 DH 连杆坐标系、`j5` 轴倾斜约 4°、`d4` 记为 `0.196`（STEP 实测 `0.1943`）、`base_link` 惯量为 Y-up、碰撞体原点与视觉网格不匹配 | `fr10_robot.urdf` | 运动学按官方 `FR10-V5.0.STEP` 装配体圆柱轴线与法兰面重建；visual/collision 与惯量分别对齐到规范 DH 坐标系 |

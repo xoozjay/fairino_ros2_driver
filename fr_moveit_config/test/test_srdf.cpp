@@ -38,6 +38,7 @@ std::string run_cmd(const std::string& cmd)
 }
 
 const std::vector<std::string> kModels = {
+  "fairino3_v5", "fairino5_v5", "fairino10_v5",
   "fairino3_v6", "fairino3_mt_v6", "fairino5_v6", "fairino10_v6",
   "fairino16_v6", "fairino20_v6", "fairino30_v6", "fr3wml", "fr3wms", "fr5wm"
 };

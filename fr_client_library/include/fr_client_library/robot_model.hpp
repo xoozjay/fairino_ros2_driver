@@ -3,10 +3,11 @@
 //
 // Source: the controller model table of the official manual
 // (references/fr_documentation, CobotsManual/system.rst, "机器人型号配置"). Verified on a
-// controller only for FR5 V6.0 (the simulator); the other rows are matched by name. ❓
+// controller for FR5 V6.0 (the simulator) and FR5 V5.0 (v3.8.4.2 hardware); the other rows are
+// matched by name. ❓
 //
-// Not mapped on purpose, because fr_description has no matching kinematics: the V4.0 / V5.0
-// generations, "V6.0 Mirror", ART3/ART5, FR10YD, FR3-C. Those are reported as unknown.
+// Not mapped on purpose, because fr_description has no matching kinematics: V4.0, unmodeled
+// V5.0 models (FR16/FR20), "V6.0 Mirror", ART3/ART5, FR10YD, FR3-C. Those are reported as unknown.
 #pragma once
 
 #include <string_view>
@@ -20,6 +21,9 @@ struct ModelEntry
 };
 
 inline constexpr ModelEntry kKnownModels[] = {
+  {"FR3-V1-000(V5.0)", "fairino3_v5"},
+  {"FR5-V1-001(V5.0)", "fairino5_v5"},
+  {"FR10-V1-000(V5.0)", "fairino10_v5"},
   {"FR3-V1-001(V6.0)", "fairino3_v6"},
   {"FR5-V1-002(V6.0)", "fairino5_v6"},
   {"FR10-V1-001(V6.0)", "fairino10_v6"},

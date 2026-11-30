@@ -12,6 +12,13 @@ TEST(RobotModel, TheSimulatorsModelIsFr5V6)
   EXPECT_STREQ(descriptionModelFor("FR5-V1-002(V6.0)"), "fairino5_v6");  // as reported by the simulator
 }
 
+TEST(RobotModel, EveryV5ModelMapsToItsDescription)
+{
+  EXPECT_STREQ(descriptionModelFor("FR3-V1-000(V5.0)"), "fairino3_v5");
+  EXPECT_STREQ(descriptionModelFor("FR5-V1-001(V5.0)"), "fairino5_v5");
+  EXPECT_STREQ(descriptionModelFor("FR10-V1-000(V5.0)"), "fairino10_v5");
+}
+
 TEST(RobotModel, EveryV6ModelMapsToItsDescription)
 {
   EXPECT_STREQ(descriptionModelFor("FR3-V1-001(V6.0)"), "fairino3_v6");
@@ -27,7 +34,7 @@ TEST(RobotModel, EveryV6ModelMapsToItsDescription)
 
 TEST(RobotModel, GenerationsWithoutKinematicsAreUnknownNotGuessed)
 {
-  for (const char * m : {"FR5-V1-001(V5.0)", "FR5-V1-000", "FR3-V1-000(V5.0)", "FR20-V1-000(V5.0)",
+  for (const char * m : {"FR5-V1-000", "FR16-V1-000(V5.0)", "FR20-V1-000(V5.0)",
       "FR3-V1-002(V6.0 Mirror)", "ART3-V1-000", "ART5-V1-000", "FRCustom(9)-V1-001(FR10YD)",
       "FRCustom(9)-V1-001(FR3-C)", "", "FR5", "fr5-v1-002(v6.0)"})
   {

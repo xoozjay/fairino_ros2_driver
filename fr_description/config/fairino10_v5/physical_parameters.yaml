@@ -1,0 +1,72 @@
+# Inertial parameters for fairino10_v5, transformed into canonical DH frames from references/frcobot_ros/frcobot_description/urdf/fr10_robot.urdf.
+physical:
+  base_link:
+    mass: 0.73773
+    com: -0.00037779 -0.00035123 0.035824
+    inertia:
+      ixx: 0.0026261
+      ixy: 1.1085e-05
+      ixz: -8.5597e-06
+      iyy: 0.0026257
+      iyz: -8.0719e-06
+      izz: 0.0044464
+  shoulder_link:
+    mass: 3.8977
+    com: -1.0816e-07 -0.00477714 0.18073
+    inertia:
+      ixx: 0.018741
+      ixy: 9.2604e-08
+      ixz: -5.0033e-08
+      iyy: 0.018267
+      iyz: -1.63851e-05
+      izz: 0.012373
+  upper_arm_link:
+    mass: 11.568
+    com: -0.28754 -2.84634e-08 -0.18492
+    inertia:
+      ixx: 0.03371
+      ixy: 6.08609e-08
+      ixz: 8.597e-06
+      iyy: 0.18366
+      iyz: 8.43682e-08
+      izz: 0.17531
+  forearm_link:
+    mass: 1.5774
+    com: -0.42863 5.96886e-07 0.0448729
+    inertia:
+      ixx: 0.0031275
+      ixy: -1.06878e-08
+      ixz: -8.56869e-05
+      iyy: 0.012832
+      iyz: 1.80191e-10
+      izz: 0.01198
+  wrist_1_link:
+    mass: 1.1074
+    com: -1.1294e-07 0.0030015 0.179452
+    inertia:
+      ixx: 0.0019683
+      ixy: 2.71983e-08
+      ixz: 6.93104e-09
+      iyy: 0.0011013
+      iyz: -3.8797e-06
+      izz: 0.0020283
+  wrist_2_link:
+    mass: 0.89805
+    com: 0.00197558 -0.0031659 0.117753
+    inertia:
+      ixx: 0.0018386
+      ixy: -3.05872e-07
+      ixz: -2.35921e-06
+      iyy: 0.00097125
+      iyz: -3.8829e-06
+      izz: 0.0018083
+  wrist_3_link:
+    mass: 0.24186
+    com: -1.8098e-05 2.16364e-05 0.082786
+    inertia:
+      ixx: 0.00015143
+      ixy: -7.787e-08
+      ixz: 9.9865e-08
+      iyy: 0.00015134
+      iyz: -6.6687e-08
+      izz: 0.00024022

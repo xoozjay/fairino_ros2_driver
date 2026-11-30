@@ -63,6 +63,8 @@ TEST(Preconditions, AVersionWithoutAFrameSizeIsAlwaysRefused)
 TEST(Preconditions, TheControllerMustBeTheModelThisURDFWasBuiltFor)
 {
   EXPECT_TRUE(checkModel("FR5-V1-002(V6.0)", "fairino5_v6", false).ok);
+  EXPECT_TRUE(checkModel("FR5-V1-001(V5.0)", "fairino5_v5", false).ok);
+  EXPECT_FALSE(checkModel("FR5-V1-001(V5.0)", "fairino5_v6", true).ok);
   const auto other = checkModel("FR20-V1-001(V6.0)", "fairino5_v6", false);
   EXPECT_FALSE(other.ok);
   EXPECT_NE(other.message.find("FR20-V1-001(V6.0)"), std::string::npos);
@@ -71,9 +73,9 @@ TEST(Preconditions, TheControllerMustBeTheModelThisURDFWasBuiltFor)
 
 TEST(Preconditions, AnUnknownModelNeedsPermissionButStillPasses)
 {
-  const auto refused = checkModel("FR5-V1-001(V5.0)", "fairino5_v6", false);
+  const auto refused = checkModel("FR5-V1-000", "fairino5_v6", false);
   EXPECT_FALSE(refused.ok);
-  const auto allowed = checkModel("FR5-V1-001(V5.0)", "fairino5_v6", true);
+  const auto allowed = checkModel("FR5-V1-000", "fairino5_v6", true);
   EXPECT_TRUE(allowed.ok);
   EXPECT_TRUE(allowed.warn);   // the flange check still guards it
 }

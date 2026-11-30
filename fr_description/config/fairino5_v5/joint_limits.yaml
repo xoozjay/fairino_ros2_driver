@@ -1,0 +1,32 @@
+# Joint limits for fairino5_v5, extracted from references/frcobot_ros/frcobot_description/urdf/fr5_robot.urdf.
+joint_limits:
+  shoulder_pan_joint:
+    lower: -3.0543261
+    upper: 3.0543261
+    effort: 150.0
+    velocity: 3.15
+  shoulder_lift_joint:
+    lower: -4.6251225
+    upper: 1.4835298
+    effort: 150.0
+    velocity: 3.15
+  elbow_joint:
+    lower: -2.8274333
+    upper: 2.8274333
+    effort: 150.0
+    velocity: 3.15
+  wrist_1_joint:
+    lower: -4.6251225
+    upper: 1.4835298
+    effort: 28.0
+    velocity: 3.2
+  wrist_2_joint:
+    lower: -3.0543261
+    upper: 3.0543261
+    effort: 28.0
+    velocity: 3.2
+  wrist_3_joint:
+    lower: -3.0543261
+    upper: 3.0543261
+    effort: 28.0
+    velocity: 3.2

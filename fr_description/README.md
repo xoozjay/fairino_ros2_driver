@@ -39,8 +39,9 @@ ros2 launch fr_description view_robot.launch.py model:=fairino20_v6
 
 ## 支持型号
 
-fairino3_v6, fairino3_mt_v6, fairino5_v6, fairino10_v6, fairino16_v6,
-fairino20_v6, fairino30_v6, fr3wml, fr3wms, fr5wm
+fairino3_v5, fairino5_v5, fairino10_v5, fairino3_v6, fairino3_mt_v6,
+fairino5_v6, fairino10_v6, fairino16_v6, fairino20_v6, fairino30_v6,
+fr3wml, fr3wms, fr5wm
 
 新增型号：在 `config/<model>/` 放 4 个参数文件、在 `meshes/<model>/` 放 mesh（格式同
 现有型号），宏无需改动。
@@ -50,9 +51,13 @@ fairino20_v6, fairino30_v6, fr3wml, fr3wms, fr5wm
 
 ## 数据来源与命名规范化
 
-参数文件与 mesh 提取自 vendored URDF（上游
-[frcobot_ros2](https://github.com/FAIR-INNOVATION/frcobot_ros2)，官方未明确协议），
-存于 `references/fairino_vendor/`，提取时做了命名规范化：
+- V6 与 FR* 系列参数文件与 mesh 提取自 vendored URDF（上游
+  [frcobot_ros2](https://github.com/FAIR-INNOVATION/frcobot_ros2)，官方未明确协议），
+  存于 `references/fairino_vendor/`。
+- `fairino3_v5`、`fairino5_v5`、`fairino10_v5` 的 mesh、限位与惯量提取自上游 ROS 1
+  [frcobot_ros](https://github.com/FAIR-INNOVATION/frcobot_ros)，并统一规范化到标准 DH 连杆坐标系：
+  `fairino5_v5` 运动学已在 3.8.4.2 的 `FR5-V1-001(V5.0)` 控制器上黑盒实测验证；
+  `fairino10_v5` 运动学已对照官方 V5.0 STEP 装配体核对。
 
 | vendor 原名 | 规范名 |
 |---|---|

@@ -19,6 +19,9 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 MODELS = [
+    "fairino3_v5",
+    "fairino5_v5",
+    "fairino10_v5",
     "fairino3_v6",
     "fairino3_mt_v6",
     "fairino5_v6",
