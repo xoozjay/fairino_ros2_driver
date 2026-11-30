@@ -28,7 +28,7 @@ ros2 launch fr_robot_driver dual_fr_cell.launch.py use_mock_hardware:=false \
 姿态 ≤ 1°）。相关参数：`allow_unknown_model`（控制器型号不在表里时放行，法兰检查仍有效）、`fk_check`、
 `fk_position_tolerance_mm`、`fk_angle_tolerance_deg`。
 
-launch 参数：`ip`、`cmd_t_ms`（ServoJ 的 cmdT，整毫秒，默认 8）、`max_queue_ms`（固件队列堆积阈值，默认 16 ms，超过时单条 `cmdT` 减 1 ms 泄放，`0` 为关闭）、
+launch 参数：`ip`、`cmd_t_ms`（ServoJ 的 cmdT，整毫秒，默认 8）、
 `allow_unverified_version`、`activate_hardware`（默认 true：启动后自动激活硬件）。
 
 **启动顺序**：真机分支让硬件先停在 `inactive`，launch 再显式激活，成功后才启动轨迹控制器。
@@ -57,7 +57,7 @@ QoS `transient_local` 深度 1，rqt_runtime_monitor 可看）。它不依赖 `j
 |---|---|
 | `level` | OK；WARN：未连接，或控制器可达但硬件 `unconfigured`；ERROR：任一故障 |
 | `message` | 一句话，如 `robot fault: main_code=1 sub_code=149, safety stop SI0, ...`、`communication fault: no state frame in time (link to the controller interrupted; possible causes: ...)`。链路中断只说"链路中断"，可能原因含控制器掉电（如急停），不断言是网络故障 |
-| `values` | `fault_class`、`main_code`、`sub_code`、`enabled`、`estop`、`safety_stop0/1`、`servo_queue_len`（固件 ServoJ 队列占用；超过 `max_queue_ms` 时通过单条 `cmdT - 1 ms` 泄放）（无状态帧时为 `unknown`）；`hardware_state`（unconfigured/inactive/active/finalized）；`link`（up/down）；`last_frame_age_ms`；`since`（当前状态开始时刻，UTC）；`previous`（上一个故障及其起止时刻） |
+| `values` | `fault_class`、`main_code`、`sub_code`、`enabled`、`estop`、`safety_stop0/1`、`servo_queue_len`（固件 ServoJ 队列占用；大于 0 时单条 `cmdT - 1 ms` 泄放）（无状态帧时为 `unknown`）；`hardware_state`（unconfigured/inactive/active/finalized）；`link`（up/down）；`last_frame_age_ms`；`since`（当前状态开始时刻，UTC）；`previous`（上一个故障及其起止时刻） |
 
 **通信中断之后**：后台线程每 2 s 重连 20004 状态流（只读：不连 20003、8080，不发 ServoJ、不复位），
 控制器重新上线后 `~/status` 即反映它自报的状态（如 1/149）。硬件仍是 `unconfigured`，恢复运动仍须操作者

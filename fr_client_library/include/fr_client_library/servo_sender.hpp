@@ -7,11 +7,10 @@
 //  * Zero host-side buffering delay: enqueue() pushes to a wait-free SPSC queue and wakes the
 //    sender thread at once. The thread sends every queued segment immediately in order (no prefill,
 //    no lead window, no separate host timer). The SPSC queue only absorbs brief network jitter.
-//  * Clock drift relief (options.max_queue_ms, options.queue_depth): when the host clock runs
-//    faster than the controller's, the firmware queue grows slowly over long motions (S17). While
-//    mc_queue_len * cmd_t_ms <= max_queue_ms, segments go out with the nominal cmd_t_ms; once it
-//    exceeds max_queue_ms (and cmd_t_ms > 1), single segments are sent with (cmd_t_ms - 1) ms
-//    until the firmware queue drops back within the threshold.
+//  * Drift relief (options.queue_depth): the controller plays segments about 1000 ppm slower than
+//    the host sends them, so the firmware queue would grow over long motions (S17). While
+//    mc_queue_len is 0, segments go out with the nominal cmd_t_ms; whenever it is above 0 (and
+//    cmd_t_ms > 1), the segment is sent with (cmd_t_ms - 1) ms.
 //  * Idle pause (options.at_rest): while the arm stands, nothing is sent (sdk_quirks S18). As soon
 //    as the next target is bit for bit the one sent last and the state frames show the arm there,
 //    the stream pauses (no ServoMoveEnd); the queue drains and the robot holds. The first command
@@ -47,14 +46,11 @@ using AtRestFn = std::function<bool(const JointArray & target_deg)>;
 struct ServoSenderOptions
 {
   int cmd_t_ms = 8;  // ServoJ's cmdT: whole ms in [1, 1000]; sdk_quirks S2: start at 125 Hz
-  // Firmware queue duration threshold in ms, in [0, 2000]; 0 disables shortening. When
-  // mc_queue_len * cmd_t_ms > max_queue_ms and cmd_t_ms > 1, segments are sent with cmd_t_ms - 1.
-  int max_queue_ms = 16;
   // The request timeout is the longest a stuck call can keep the stream silent. Measured on
   // hardware: 3.8 ms mean, 7.7 ms max (sdk_quirks S17); a full firmware queue holds a call for one
   // cmdT (S16).
   HttpOptions http{1000, 100};
-  // Firmware queue depth feedback for max_queue_ms relief. Empty: always send nominal cmd_t_ms.
+  // Firmware queue depth feedback for drift relief. Empty: always send nominal cmd_t_ms.
   QueueDepthFn queue_depth;
   // SCHED_FIFO priority (1..99) for the sender thread; 0 leaves the scheduler alone. Needs
   // CAP_SYS_NICE or an rtprio limit; if refused the sender runs normally (realtimeGranted()).

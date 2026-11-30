@@ -94,7 +94,6 @@ private:
   uint16_t state_port_ = 20004;
   uint16_t instant_port_ = 8080;
   int cmd_t_ms_ = 8;
-  int max_queue_ms_ = 16;
   int rt_priority_ = 0;  // SCHED_FIFO priority of the servo sender thread; 0 = off
   int state_period_ms_ = 8;
   int comm_timeout_periods_ = 3;

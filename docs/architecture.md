@@ -255,7 +255,7 @@ flowchart LR
         rx["TCP 20004 → FrameParser"]
     end
     subgraph T4["ServoSender 线程（可选 SCHED_FIFO）"]
-        tx["直发 ServoJ（20003）<br/>超 max_queue_ms 时单条 cmdT-1ms"]
+        tx["直发 ServoJ（20003）<br/>固件队列不空时单条 cmdT-1ms"]
     end
     subgraph T5["GripperSender 线程"]
         gx["MoveGripper（20003）"]
@@ -320,7 +320,7 @@ sequenceDiagram
     end
     loop 唤醒即发（无等待）
         Q->>SS: pop 命令（不攒点、不重采样）
-        SS->>SS: mc_queue_len * cmdT > max_queue_ms?<br/>是则单条 cmdT 减 1 ms
+        SS->>SS: mc_queue_len > 0?<br/>是则单条 cmdT 减 1 ms
         SS->>FW: ServoJ(q, seg_cmdT)（20003）
     end
     FW->>FW: 1 kHz 插补执行
@@ -337,7 +337,7 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> Stopped
     Stopped --> Streaming: start(actual)<br/>连接、ServoMoveStart
-    Streaming --> Streaming: 唤醒即按序直发<br/>超 max_queue_ms 时单条 cmdT - 1 ms
+    Streaming --> Streaming: 唤醒即按序直发<br/>固件队列不空时单条 cmdT - 1 ms
     Streaming --> Paused: 要发的点与上一段相同<br/>且状态帧显示已到位（S18）
     Paused --> Streaming: 收到不同的命令（无预填直发）
     Streaming --> Halted: halt()（故障）

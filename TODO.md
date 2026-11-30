@@ -79,8 +79,8 @@
 - **`ServoJ` 不受全局速度/加速度限制**（[docs/sdk_quirks.md](docs/sdk_quirks.md) S14）：
   保护只在 ROS 侧（URDF 限位、`enforce_command_limits`、单周期步长检查）—— impact: 配置错误会直接撞机
 - **长轨迹泄放靠流中把单条 `cmdT` 减 1 ms**（[docs/sdk_quirks.md](docs/sdk_quirks.md) S3、S17）：
-  控制器固件执行 `ServoJ` 队列时约每 1029 拍多停 1 拍、一拍又比 1 ms 长约 155 ppm，合计慢约 1000 ppm（S17 ③），连续运动中队列超过 `max_queue_ms`（默认 16 ms）后约每秒发一段 `cmd_t_ms - 1` ms，
-  该段速度高 1/(`cmd_t_ms` − 1)（8 ms 时 +14 %）。3.8.4.2 真机已确认可行、现场无可感振动或声音 —— impact: 其他固件版本未验证
+  控制器固件执行 `ServoJ` 队列时约每 1029 拍多停 1 拍、一拍又比 1 ms 长约 155 ppm，合计慢约 1000 ppm（S17 ③），固件队列读数大于 0 即发一段 `cmd_t_ms - 1` ms（8 ms、125 Hz 时约每秒 10 段，S17 ⑤），
+  该段速度高 1/(`cmd_t_ms` − 1)（8 ms 时 +14 %）。3.8.4.2 真机已确认可行、反馈速度纹波不变、现场无可感振动或声音 —— impact: 其他固件版本未验证
 - **运动中取消或中止轨迹以保护停止收场**（[docs/sdk_quirks.md](docs/sdk_quirks.md) S20）：约 12°/s 以上，MoveIt 停止、action 取消、
   路径容差中止都会让 JTC 的命令一步跳回反馈位置，触发步长检查的保护停止 —— impact: 正常的取消也须操作者重新激活。
   候选做法：识别出 JTC 的保持请求后停在已发出的最后一点、只忽略那个保持值（物理上与现在的保护停止相同，只是不停用硬件），

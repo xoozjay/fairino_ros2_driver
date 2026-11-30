@@ -39,7 +39,6 @@ def launch_setup(context, *args, **kwargs):
     launch_rviz = LaunchConfiguration('launch_rviz').perform(context).lower() in ('true', '1')
     ip = LaunchConfiguration('ip').perform(context)
     cmd_t_ms = int(LaunchConfiguration('cmd_t_ms').perform(context))
-    max_queue_ms = LaunchConfiguration('max_queue_ms').perform(context)
     rt_priority = LaunchConfiguration('rt_priority').perform(context)
     allow_unverified = LaunchConfiguration('allow_unverified_version').perform(context)
     mock_gpio_commands = LaunchConfiguration('mock_gpio_commands').perform(context)
@@ -67,7 +66,6 @@ def launch_setup(context, *args, **kwargs):
         ' mock_gpio_commands:=', mock_gpio_commands,
         ' ip:=', ip,
         ' cmd_t_ms:=', str(cmd_t_ms),
-        ' max_queue_ms:=', max_queue_ms,
         ' rt_priority:=', rt_priority,
         ' update_rate_hz:=', str(real_update_rate),
         ' namespace:=', namespace if namespace else "''",
@@ -217,8 +215,6 @@ def generate_launch_description():
                               description='controller address (real hardware only)'),
         DeclareLaunchArgument('cmd_t_ms', default_value='8',
                               description='ServoJ cmdT in whole ms; the controller manager runs at 1000/cmd_t_ms Hz'),
-        DeclareLaunchArgument('max_queue_ms', default_value='16',
-                              description='firmware queue threshold in ms above which ServoJ cmdT is shortened by 1 ms; 0 = off'),
         DeclareLaunchArgument('rt_priority', default_value='0',
                               description='SCHED_FIFO priority (1-99) of the servo sender thread; 0 = off'),
         DeclareLaunchArgument('allow_unverified_version', default_value='false'),

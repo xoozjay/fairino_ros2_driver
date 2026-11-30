@@ -112,11 +112,10 @@ private:
   FakeServer server_;  // last: its thread uses the members above
 };
 
-ServoSenderOptions opts(int cmd_t_ms, int max_queue_ms = 50)
+ServoSenderOptions opts(int cmd_t_ms)
 {
   ServoSenderOptions o;
   o.cmd_t_ms = cmd_t_ms;
-  o.max_queue_ms = max_queue_ms;
   o.http = HttpOptions{500, 300};
   return o;
 }
@@ -287,8 +286,6 @@ TEST(ServoSender, BadInputsAreRefused)
   Controller c;
   EXPECT_THROW(ServoSender("127.0.0.1", c.port(), opts(0)).start(joint1(0)), std::invalid_argument);
   EXPECT_THROW(ServoSender("127.0.0.1", c.port(), opts(1001)).start(joint1(0)), std::invalid_argument);
-  EXPECT_THROW(ServoSender("127.0.0.1", c.port(), opts(5, -1)).start(joint1(0)), std::invalid_argument);
-  EXPECT_THROW(ServoSender("127.0.0.1", c.port(), opts(5, 2001)).start(joint1(0)), std::invalid_argument);
   ServoSender s("127.0.0.1", c.port(), opts(5));
   EXPECT_THROW(s.start({0, 0, std::nan(""), 0, 0, 0}), std::invalid_argument);
 
@@ -326,7 +323,7 @@ TEST(ServoSender, RealtimePriorityIsOptionalAndNeverFatal)
 TEST(ServoSender, WithoutDepthInformationTheStreamIsUntouched)
 {
   Controller c;
-  ServoSenderOptions o = opts(2, 50);
+  ServoSenderOptions o = opts(2);
   o.queue_depth = []() -> std::optional<int> {return std::nullopt;};
   ServoSender s("127.0.0.1", c.port(), o);
   ASSERT_TRUE(s.start(joint1(0)).ok());
@@ -343,11 +340,11 @@ TEST(ServoSender, WithoutDepthInformationTheStreamIsUntouched)
   }
 }
 
-TEST(ServoSender, ShortensCmdTByOneMsWhenFirmwareQueueExceedsThreshold)
+TEST(ServoSender, ShortensCmdTByOneMsWhileFirmwareQueueIsNotEmpty)
 {
   Controller c;
-  std::atomic<int> depth{6};  // 6 * 8 ms = 48 ms <= 50 ms
-  ServoSenderOptions o = opts(8, 50);
+  std::atomic<int> depth{0};
+  ServoSenderOptions o = opts(8);
   o.queue_depth = [&depth]() -> std::optional<int> {return depth.load();};
   ServoSender s("127.0.0.1", c.port(), o);
   ASSERT_TRUE(s.start(joint1(0)).ok());
@@ -355,11 +352,11 @@ TEST(ServoSender, ShortensCmdTByOneMsWhenFirmwareQueueExceedsThreshold)
   ASSERT_TRUE(s.enqueue(joint1(1)));
   ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 1;}));
 
-  depth = 7;                  // 7 * 8 ms = 56 ms > 50 ms -> 7 ms
+  depth = 1;                  // not empty -> 7 ms
   ASSERT_TRUE(s.enqueue(joint1(2)));
   ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 2;}));
 
-  depth = 6;                  // 6 * 8 ms = 48 ms <= 50 ms -> back to 8 ms
+  depth = 0;                  // empty -> back to 8 ms
   ASSERT_TRUE(s.enqueue(joint1(3)));
   ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 3;}));
   s.stop();
@@ -371,25 +368,10 @@ TEST(ServoSender, ShortensCmdTByOneMsWhenFirmwareQueueExceedsThreshold)
   EXPECT_DOUBLE_EQ(cmd_ts[2], 0.008);
 }
 
-TEST(ServoSender, MaxQueueMsZeroDisablesShortening)
-{
-  Controller c;
-  ServoSenderOptions o = opts(8, 0);
-  o.queue_depth = []() -> std::optional<int> {return 200;};
-  ServoSender s("127.0.0.1", c.port(), o);
-  ASSERT_TRUE(s.start(joint1(0)).ok());
-  for (int i = 1; i <= 3; ++i) {ASSERT_TRUE(s.enqueue(joint1(i)));}
-  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 3;}));
-  s.stop();
-  for (const double cmd_t : c.servoJCmdTs()) {
-    EXPECT_DOUBLE_EQ(cmd_t, 0.008);
-  }
-}
-
 TEST(ServoSender, CmdTOneMsNeverShortensToZero)
 {
   Controller c;
-  ServoSenderOptions o = opts(1, 5);
+  ServoSenderOptions o = opts(1);
   o.queue_depth = []() -> std::optional<int> {return 100;};
   ServoSender s("127.0.0.1", c.port(), o);
   ASSERT_TRUE(s.start(joint1(0)).ok());

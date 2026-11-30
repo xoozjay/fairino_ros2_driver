@@ -43,9 +43,9 @@ controller_manager:
       state_interface: __PREFIX__speed_scaling/speed_scaling_factor
     # A goal must be reached within 0.005 rad, at most 0.5 s after the trajectory's end, and the
     # arm must follow within 0.85 rad on the way: only a real following failure trips it. The arm
-    # follows the command about 133 ms late with an empty firmware queue and about 150 ms in
-    # continuous motion with the default max_queue_ms 16 (sdk_quirks S19), so the error is speed
-    # times that; 0.85 rad is about 1.8 times the fastest joint of any model (3.2 rad/s) times 150 ms.
+    # follows the command about 130 ms late, the firmware queue being kept empty (sdk_quirks S19), so
+    # the error is speed times that; 0.85 rad is about 2 times the fastest joint of any model
+    # (3.2 rad/s) times 130 ms.
     constraints:
       stopped_velocity_tolerance: 0.01
       goal_time: 0.5

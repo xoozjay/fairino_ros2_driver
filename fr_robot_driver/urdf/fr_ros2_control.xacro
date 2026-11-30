@@ -37,8 +37,7 @@
 
     Real hardware (fr_robot_driver/FrRobotHardwareInterface) parameters:
       ip                         : controller address (default 192.168.58.2)
-      cmd_t_ms / max_queue_ms    : ServoJ cmdT in whole ms (default 8) / firmware queue threshold in ms
-                                   above which single-segment cmdT is shortened by 1 ms (16, 0 = off)
+      cmd_t_ms                   : ServoJ cmdT in whole ms (default 8)
       rt_priority                : SCHED_FIFO priority (1-99) of the servo sender thread; 0 = off (default)
       update_rate_hz             : controller_manager update rate; update_rate_hz * cmd_t_ms / 1000
                                    must be an integer >= 1 (default 1000 / cmd_t_ms)
@@ -115,7 +114,6 @@
       mock_gpio_commands:='false'
       ip:='192.168.58.2'
       cmd_t_ms:=8
-      max_queue_ms:=16
       rt_priority:=0
       update_rate_hz:=125
       namespace:=''
@@ -146,7 +144,6 @@
           <param name="tf_prefix">${tf_prefix}</param>
           <param name="ip">${ip}</param>
           <param name="cmd_t_ms">${cmd_t_ms}</param>
-          <param name="max_queue_ms">${max_queue_ms}</param>
           <param name="rt_priority">${rt_priority}</param>
           <param name="update_rate_hz">${update_rate_hz}</param>
           <param name="namespace">${namespace}</param>

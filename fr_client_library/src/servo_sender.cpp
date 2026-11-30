@@ -41,9 +41,6 @@ ApiStatus ServoSender::start(const JointArray & initial_deg)
   if (options_.cmd_t_ms < 1 || options_.cmd_t_ms > 1000) {
     throw std::invalid_argument("cmdT must be a whole number of ms in [1, 1000]");
   }
-  if (options_.max_queue_ms < 0 || options_.max_queue_ms > 2000) {
-    throw std::invalid_argument("max_queue_ms must be in [0, 2000]");
-  }
   if (!finite(initial_deg)) {
     throw std::invalid_argument("initial joint position must be finite");
   }
@@ -130,13 +127,11 @@ void ServoSender::waitForWork()
 
 int ServoSender::segmentCmdTMs() const
 {
-  if (options_.max_queue_ms <= 0 || options_.cmd_t_ms <= 1 || !options_.queue_depth) {
+  if (options_.cmd_t_ms <= 1 || !options_.queue_depth) {
     return options_.cmd_t_ms;
   }
   const std::optional<int> depth = options_.queue_depth();
-  if (depth && *depth > 0 && *depth <= 255 &&
-    (*depth * options_.cmd_t_ms > options_.max_queue_ms))
-  {
+  if (depth && *depth > 0 && *depth <= 255) {
     return options_.cmd_t_ms - 1;
   }
   return options_.cmd_t_ms;
