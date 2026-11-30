@@ -167,7 +167,7 @@ CallbackReturn FrRobotHardwareInterface::on_init(
   state_port_ = static_cast<uint16_t>(integer("state_port", 20004, 1, 65535));
   instant_port_ = static_cast<uint16_t>(integer("instant_port", 8080, 1, 65535));
   cmd_t_ms_ = integer("cmd_t_ms", 8, 1, 1000);
-  prefill_ = integer("prefill", 3, 0, 64);
+  max_queue_ms_ = integer("max_queue_ms", 16, 0, 2000);
   rt_priority_ = integer("rt_priority", 0, 0, 99);
   state_period_ms_ = integer("state_period_ms", 8, 8, 1000);  // simulator: below 8 is refused
   comm_timeout_periods_ = integer("comm_timeout_periods", 3, 1, 1000);
@@ -217,11 +217,11 @@ CallbackReturn FrRobotHardwareInterface::on_init(
   instant_ = std::make_unique<fr_client_library::InstantCommandChannel>(ip_, instant_port_);
   fr_client_library::ServoSenderOptions sender_options;
   sender_options.cmd_t_ms = cmd_t_ms_;
-  sender_options.prefill = prefill_;
+  sender_options.max_queue_ms = max_queue_ms_;
   sender_options.rt_priority = rt_priority_;
   // The sender thread may run at SCHED_FIFO: its callbacks never wait for the receiver and keep
   // their previous frame when it is busy. A stale frame is no information.
-  // Drift compensation (sdk_quirks S17): the firmware queue depth.
+  // Firmware queue depth feedback for shortening cmdT by 1 ms when queue duration exceeds max_queue_ms.
   sender_options.queue_depth = [this, snap = StateSnapshot{}]() mutable -> std::optional<int> {
       receiver_->tryLatest(snap);
       if (!snap.fresh(comm_timeout_)) {
@@ -426,8 +426,8 @@ CallbackReturn FrRobotHardwareInterface::on_configure(const rclcpp_lifecycle::St
   }
   configured_ = true;
   setHardwareState(HardwareState::Inactive);
-  RCLCPP_INFO(log, "configured: %s, ServoJ every %d ms (every %d controller cycle(s)), prefill %d",
-    ip_.c_str(), cmd_t_ms_, ratio_, prefill_);
+  RCLCPP_INFO(log, "configured: %s, ServoJ every %d ms (every %d controller cycle(s)), max_queue_ms %d",
+    ip_.c_str(), cmd_t_ms_, ratio_, max_queue_ms_);
   return CallbackReturn::SUCCESS;
 }
 

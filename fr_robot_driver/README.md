@@ -28,7 +28,7 @@ ros2 launch fr_robot_driver dual_fr_cell.launch.py use_mock_hardware:=false \
 姿态 ≤ 1°）。相关参数：`allow_unknown_model`（控制器型号不在表里时放行，法兰检查仍有效）、`fk_check`、
 `fk_position_tolerance_mm`、`fk_angle_tolerance_deg`。
 
-launch 参数：`ip`、`cmd_t_ms`（ServoJ 的 cmdT，整毫秒，默认 8）、`prefill`（启动时的原地不动段数，也是固件队列的目标深度，默认 3）、
+launch 参数：`ip`、`cmd_t_ms`（ServoJ 的 cmdT，整毫秒，默认 8）、`max_queue_ms`（固件队列堆积阈值，默认 16 ms，超过时单条 `cmdT` 减 1 ms 泄放，`0` 为关闭）、
 `allow_unverified_version`、`activate_hardware`（默认 true：启动后自动激活硬件）。
 
 **启动顺序**：真机分支让硬件先停在 `inactive`，launch 再显式激活，成功后才启动轨迹控制器。
@@ -57,7 +57,7 @@ QoS `transient_local` 深度 1，rqt_runtime_monitor 可看）。它不依赖 `j
 |---|---|
 | `level` | OK；WARN：未连接，或控制器可达但硬件 `unconfigured`；ERROR：任一故障 |
 | `message` | 一句话，如 `robot fault: main_code=1 sub_code=149, safety stop SI0, ...`、`communication fault: no state frame in time (link to the controller interrupted; possible causes: ...)`。链路中断只说"链路中断"，可能原因含控制器掉电（如急停），不断言是网络故障 |
-| `values` | `fault_class`、`main_code`、`sub_code`、`enabled`、`estop`、`safety_stop0/1`、`servo_queue_len`（固件 ServoJ 队列占用；时钟偏差补偿使它稳态在 `prefill` 到 `prefill + 1` 之间）（无状态帧时为 `unknown`）；`hardware_state`（unconfigured/inactive/active/finalized）；`link`（up/down）；`last_frame_age_ms`；`since`（当前状态开始时刻，UTC）；`previous`（上一个故障及其起止时刻） |
+| `values` | `fault_class`、`main_code`、`sub_code`、`enabled`、`estop`、`safety_stop0/1`、`servo_queue_len`（固件 ServoJ 队列占用；超过 `max_queue_ms` 时通过单条 `cmdT - 1 ms` 泄放）（无状态帧时为 `unknown`）；`hardware_state`（unconfigured/inactive/active/finalized）；`link`（up/down）；`last_frame_age_ms`；`since`（当前状态开始时刻，UTC）；`previous`（上一个故障及其起止时刻） |
 
 **通信中断之后**：后台线程每 2 s 重连 20004 状态流（只读：不连 20003、8080，不发 ServoJ、不复位），
 控制器重新上线后 `~/status` 即反映它自报的状态（如 1/149）。硬件仍是 `unconfigured`，恢复运动仍须操作者
@@ -74,7 +74,7 @@ ros2_control 状态接口只有 `<tf_prefix>fr_status/fault_class` 与 `<tf_pref
 真机上夹爪忙时为 0.0：`joint_trajectory_controller` 的轨迹时间随之停住，轨迹暂停、夹爪完成后从原处继续（对标 UR 驱动）。
 
 可选 `rt_priority`（1–99，默认 0 = 关）：伺服发送线程用 `SCHED_FIFO`；没有权限（`CAP_SYS_NICE`、rtprio 限额）时告警并照常运行。
-不是必需的：固件队列能吸收约 `prefill × cmd_t_ms` 的调度抖动。
+专用直连网络与轻载主机下非必需；若发生短暂调度延迟，固件 255 队列仍可吸收，随后发送线程会连续追平。
 
 ### 注意
 
@@ -132,7 +132,7 @@ ros2 action send_goal /gripper_controller/gripper_cmd control_msgs/action/Parall
 
 - **机械臂静止时停发**：要发的点与上一条逐字节相同、且回读已到达（各轴 ≤ 0.01°），伺服流就停发
   （不调 `ServoMoveEnd`，`~/status` 的 `servo_stream = paused`、`servo_queue_len` 为 0）；
-  下一条不同的命令先补 `prefill` 段原地不动的再续发，从静止起步多约 `prefill × cmdT`（24 ms）延迟（S18）
+  下一条不同的命令直接发出，无额外预填延迟（S18）
 - **夹爪目标等机械臂静止**：伺服流已停发且控制器队列为空时才发 `MoveGripper`；机械臂在动或同一周期要动时，
   目标等着
 - **夹爪忙时轨迹暂停（误用兜底）**：从发出 `MoveGripper`（或激活）到确认完成（标志位与开度稳定，见上文；1.5 s 内

@@ -3,7 +3,7 @@
 #include <pthread.h>
 #include <sched.h>
 
-#include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <stdexcept>
 
@@ -11,9 +11,6 @@ namespace fr_client_library
 {
 namespace
 {
-constexpr double kDeadBand = 0.5;   // entries around the target depth that are left alone
-constexpr double kDamping = 0.8;
-
 bool finite(const JointArray & a)
 {
   for (const double v : a) {
@@ -28,6 +25,15 @@ bool finite(const JointArray & a)
 ServoSender::ServoSender(std::string ip, uint16_t port, ServoSenderOptions options)
 : options_(options), api_(std::move(ip), port, options.http)
 {
+  if (sem_init(&sem_, 0, 0) != 0) {
+    throw std::runtime_error("sem_init failed");
+  }
+}
+
+ServoSender::~ServoSender()
+{
+  stop();
+  sem_destroy(&sem_);
 }
 
 ApiStatus ServoSender::start(const JointArray & initial_deg)
@@ -35,17 +41,14 @@ ApiStatus ServoSender::start(const JointArray & initial_deg)
   if (options_.cmd_t_ms < 1 || options_.cmd_t_ms > 1000) {
     throw std::invalid_argument("cmdT must be a whole number of ms in [1, 1000]");
   }
-  if (options_.prefill < 0 || options_.prefill > 64) {
-    throw std::invalid_argument("prefill must be in [0, 64]");
+  if (options_.max_queue_ms < 0 || options_.max_queue_ms > 2000) {
+    throw std::invalid_argument("max_queue_ms must be in [0, 2000]");
   }
   if (!finite(initial_deg)) {
     throw std::invalid_argument("initial joint position must be finite");
   }
   if (options_.rt_priority < 0 || options_.rt_priority > 99) {
     throw std::invalid_argument("rt_priority must be in [0, 99]");
-  }
-  if (!(options_.loop_bandwidth_rad_s > 0)) {
-    throw std::invalid_argument("loop bandwidth must be positive");
   }
   stop();
 
@@ -60,13 +63,12 @@ ApiStatus ServoSender::start(const JointArray & initial_deg)
   Command drop;
   while (queue_.pop(drop)) {  // nothing is running: this thread is the consumer for now
   }
+  while (sem_trywait(&sem_) == 0) {
+  }
   comm_error_ = ApiError::None;
   halted_ = false;
-  loop_ = DepthLoop(options_.cmd_t_ms / 1000.0, options_.prefill, options_.loop_bandwidth_rad_s);
-  trim_ppm_ = 0;
   paused_ = false;
   have_last_sent_ = false;
-  resetStream();
   stop_ = false;
   running_ = true;
   thread_ = std::thread(&ServoSender::run, this);
@@ -82,6 +84,7 @@ ApiStatus ServoSender::start(const JointArray & initial_deg)
 ApiStatus ServoSender::stop()
 {
   stop_ = true;
+  wake();
   if (thread_.joinable()) {
     thread_.join();
   }
@@ -99,12 +102,49 @@ bool ServoSender::enqueue(const JointArray & joint_deg)
   if (!running_.load(std::memory_order_relaxed) || !finite(joint_deg)) {
     return false;
   }
-  return queue_.push(Command{joint_deg});
+  if (!queue_.push(Command{joint_deg})) {
+    return false;
+  }
+  wake();
+  return true;
 }
 
-bool ServoSender::send(const JointArray & q)
+void ServoSender::halt()
 {
-  const ApiStatus st = api_.servoJ(q, options_.cmd_t_ms / 1000.0);
+  halted_.store(true);
+  wake();
+}
+
+void ServoSender::wake()
+{
+  sem_post(&sem_);
+}
+
+void ServoSender::waitForWork()
+{
+  while (sem_wait(&sem_) == -1 && errno == EINTR) {
+  }
+  while (sem_trywait(&sem_) == 0) {
+  }
+}
+
+int ServoSender::segmentCmdTMs() const
+{
+  if (options_.max_queue_ms <= 0 || options_.cmd_t_ms <= 1 || !options_.queue_depth) {
+    return options_.cmd_t_ms;
+  }
+  const std::optional<int> depth = options_.queue_depth();
+  if (depth && *depth > 0 && *depth <= 255 &&
+    (*depth * options_.cmd_t_ms > options_.max_queue_ms))
+  {
+    return options_.cmd_t_ms - 1;
+  }
+  return options_.cmd_t_ms;
+}
+
+bool ServoSender::send(const JointArray & q, int seg_cmd_t_ms)
+{
+  const ApiStatus st = api_.servoJ(q, seg_cmd_t_ms / 1000.0);
   if (st.ok()) {
     last_sent_ = q;
     have_last_sent_ = true;
@@ -114,85 +154,6 @@ bool ServoSender::send(const JointArray & q)
   } else {
     comm_error_ = st.error;  // the API closed the connection; not retried (it may have arrived)
     return false;
-  }
-  return true;
-}
-
-void ServoSender::resetStream()
-{
-  window_.clear();
-  frac_ = 0;
-  primed_ = false;
-  loop_.restart();
-  last_update_ = Clock::now();
-}
-
-// The queue integrates (1 / cmdT) entries per second per unit of eps, so with bandwidth w:
-// Kp = 2 zeta w cmdT, Ki = w^2 cmdT. The depth is low-passed (pole at 10 w) and a dead band of
-// +-kDeadBand entries around the target leaves eps alone while it is fine.
-DepthLoop::DepthLoop(double cmd_t_s, int target_depth, double bandwidth_rad_s)
-: cmd_t_s_(cmd_t_s), target_(target_depth), w_(bandwidth_rad_s)
-{
-  restart();
-}
-
-void DepthLoop::restart()
-{
-  settle_left_s_ = 0.3 / w_;
-  filter_valid_ = false;
-}
-
-double DepthLoop::update(int depth, double dt_s)
-{
-  if (settle_left_s_ > 0) {
-    settle_left_s_ -= dt_s;
-    return eps_;
-  }
-  if (!filter_valid_) {
-    filtered_ = depth;
-    filter_valid_ = true;
-    return eps_;
-  }
-  filtered_ += (1.0 - std::exp(-10.0 * w_ * dt_s)) * (depth - filtered_);
-  const double error = filtered_ - target_;
-  const double outside = std::abs(error) > kDeadBand ? error - std::copysign(kDeadBand, error) : 0.0;
-  const double max_eps = kMaxTrimPpm * 1e-6;
-  integral_ = std::clamp(integral_ + w_ * w_ * cmd_t_s_ * outside * dt_s, -max_eps, max_eps);
-  eps_ = std::clamp(2.0 * kDamping * w_ * cmd_t_s_ * outside + integral_, -max_eps, max_eps);
-  return eps_;
-}
-
-void ServoSender::updateTrim(Clock::time_point now)
-{
-  if (!options_.queue_depth) {
-    return;
-  }
-  const std::optional<int> depth = options_.queue_depth();
-  if (!depth || *depth < 0 || *depth > 255) {
-    return;  // unknown or stale: keep the current trim
-  }
-  const double dt = std::chrono::duration<double>(now - last_update_).count();
-  last_update_ = now;
-  trim_ppm_ = loop_.update(*depth, dt) * 1e6;
-}
-
-// The controller plays the first segment as soon as it arrives, so while the prefill is being sent
-// (a ServoJ call takes about half a cmdT on a real controller) part of it is already gone. Keep
-// sending standing segments until the estimated depth (sent minus played) reaches `prefill`; a
-// controller that is slower than that gets at most 4 * prefill.
-bool ServoSender::prefillStanding()
-{
-  const int limit = 4 * options_.prefill;
-  const auto first = Clock::now();
-  for (int sent = 0; sent < limit && !halted_ && !stop_; ++sent) {
-    const double played = std::chrono::duration<double, std::milli>(Clock::now() - first).count() /
-      options_.cmd_t_ms;
-    if (sent >= options_.prefill && sent - played >= options_.prefill - 0.5) {
-      break;
-    }
-    if (!send(standing_)) {
-      return false;
-    }
   }
   return true;
 }
@@ -209,97 +170,37 @@ void ServoSender::run()
 
 void ServoSender::stream()
 {
-  using namespace std::chrono_literals;
-
-  const Clock::duration update_every = std::chrono::milliseconds(options_.cmd_t_ms);
-  Clock::time_point next_send{};
-  Clock::time_point next_update{};
-  bool starved = false;
   Command cmd;
   while (!stop_ && comm_error_.load() == ApiError::None) {
     if (halted_) {
       while (queue_.pop(cmd)) {
       }
-      resetStream();
       paused_ = false;
-      std::this_thread::sleep_for(1ms);
+      have_last_sent_ = false;
+      waitForWork();
+      continue;
+    }
+
+    if (!queue_.pop(cmd)) {
+      waitForWork();
       continue;
     }
 
     if (paused_) {
-      // Standing: drop the repeats; the first command that differs restarts the stream from the
-      // standing position (prefill first), like start().
-      bool moved = false;
-      while (!moved && queue_.pop(cmd)) {
-        moved = cmd.q != standing_;
-      }
-      if (!moved) {
-        std::this_thread::sleep_for(1ms);
+      if (cmd.q == standing_) {
         continue;
       }
-      resetStream();
-      window_.push_back(cmd.q);
       paused_ = false;
-      continue;
-    }
-
-    const auto now = Clock::now();
-    if (now >= next_update) {
-      updateTrim(now);
-      next_update = now + update_every;
-    }
-    if (primed_ && now < next_send) {
-      std::this_thread::sleep_until(std::min({next_send, next_update, now + 1ms}));
-      continue;
-    }
-
-    // The window must hold command i, and i + 1 when the send falls between the two.
-    const std::size_t need = primed_ ? (frac_ > 0 ? 2 : 1) : kLead;
-    while (window_.size() < need && queue_.pop(cmd)) {
-      window_.push_back(cmd.q);
-    }
-    if (window_.size() < need) {
-      starved = true;  // the producer is late: wait, do not send a stale point
-      std::this_thread::sleep_for(200us);
-      continue;
-    }
-    if (!primed_) {
-      // The prefill goes out only now, so that it is not played away while waiting for the lead.
-      if (!prefillStanding()) {
-        return;
-      }
-      if (!halted_ && !stop_) {
-        primed_ = true;
-        next_send = Clock::now();
-      }
-      continue;  // halt() may have arrived meanwhile
-    }
-    if (starved) {
-      starved = false;
-      next_send = now;  // no debt to catch up for time spent waiting for data
-    }
-
-    JointArray target = window_[0];
-    if (frac_ > 0) {
-      for (int j = 0; j < 6; ++j) {
-        target[j] += (window_[1][j] - window_[0][j]) * frac_;
-      }
-    }
-    if (options_.at_rest && have_last_sent_ && target == last_sent_ && options_.at_rest(target)) {
-      standing_ = target;   // the arm stands here: pause (sdk_quirks S18)
+    } else if (options_.at_rest && have_last_sent_ && cmd.q == last_sent_ &&
+      options_.at_rest(cmd.q))
+    {
+      standing_ = cmd.q;   // the arm stands here: pause (sdk_quirks S18)
       paused_ = true;
       continue;
     }
-    if (!send(target)) {
+
+    if (!send(cmd.q, segmentCmdTMs())) {
       break;
-    }
-    const double eps = trim_ppm_.load() * 1e-6;
-    next_send += std::chrono::duration_cast<Clock::duration>(
-      std::chrono::duration<double, std::milli>(options_.cmd_t_ms * (1.0 + eps)));
-    frac_ += 1.0 + eps;
-    while (frac_ >= 1.0 && !window_.empty()) {  // twice when eps > 0 and frac_ wraps
-      frac_ -= 1.0;
-      window_.pop_front();
     }
   }
 }

@@ -1,30 +1,22 @@
 // Streams ServoJ commands to the controller from its own (non-realtime) thread.
 //
-// How the firmware plays ServoJ (docs/sdk_quirks.md S1, S14-S17): every call is one straight
+// How the firmware plays ServoJ (docs/sdk_quirks.md S1, S14-S18): every call is one straight
 // segment of cmdT between consecutive targets, queued in a 255-entry buffer and played back at
-// 1 kHz by the controller's own clock. Consequences that shape this class:
+// 1 kHz by the controller's own clock.
 //
-//  * The firmware queue is the jitter buffer. Just before the first command goes out (and again
-//    after an idle pause) the sender fills it with `prefill` segments that stand still at the initial
-//    position, so a late command finds the robot still busy. The price is a
-//    constant latency of prefill * cmdT between enqueue() and motion.
-//  * The controller's clock differs from the host's by about 1000 ppm and the difference varies
-//    (S17). Sending one segment per command would make the queue grow (or drain) steadily, so the
-//    command stream is resampled: the sender runs on its own schedule with period
-//    cmdT * (1 + eps) and sends the point of the command polyline at the matching position (linear
-//    interpolation, advancing 1 + eps commands per send). eps is trimmed by a PI loop (DepthLoop)
-//    on the firmware queue depth (options.queue_depth), limited to +-1%. The path keeps its
-//    shape and is only stretched by eps; no point is dropped or repeated, so there are no
-//    speed spikes. The loop needs no new command: it reads the depth the state frames carry.
-//  * Commands are assumed to be produced at the nominal rate 1 / cmdT of the host clock (the host
-//    backlog then stays constant). The first send waits until kLead commands are queued: one
-//    interval of margin so that a late command does not stall the interpolation.
-//  * If the sender falls behind it catches up; the firmware queue absorbs the burst.
+//  * Zero host-side buffering delay: enqueue() pushes to a wait-free SPSC queue and wakes the
+//    sender thread at once. The thread sends every queued segment immediately in order (no prefill,
+//    no lead window, no separate host timer). The SPSC queue only absorbs brief network jitter.
+//  * Clock drift relief (options.max_queue_ms, options.queue_depth): when the host clock runs
+//    faster than the controller's, the firmware queue grows slowly over long motions (S17). While
+//    mc_queue_len * cmd_t_ms <= max_queue_ms, segments go out with the nominal cmd_t_ms; once it
+//    exceeds max_queue_ms (and cmd_t_ms > 1), single segments are sent with (cmd_t_ms - 1) ms
+//    until the firmware queue drops back within the threshold.
 //  * Idle pause (options.at_rest): while the arm stands, nothing is sent (sdk_quirks S18). As soon
-//    as the point to send is bit for bit the one sent last and the state frames show the arm there,
+//    as the next target is bit for bit the one sent last and the state frames show the arm there,
 //    the stream pauses (no ServoMoveEnd); the queue drains and the robot holds. The first command
-//    that differs is sent like a fresh start: prefill at the standing position, then the stream.
-//    The controller holds back gripper commands while ServoJ flows (G8), so they need the pause.
+//    that differs is sent immediately with no prefill. The controller holds back gripper commands
+//    while ServoJ flows (G8), so they need the pause.
 //
 // Stopping the stream does not stop the robot: what is queued still runs. Use STOP (8080).
 //
@@ -32,10 +24,10 @@
 // ordered on one connection. Use a separate RobotApi for everything else (e.g. reset_error).
 #pragma once
 
+#include <semaphore.h>
+
 #include <atomic>
-#include <chrono>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <optional>
 #include <string>
@@ -47,7 +39,7 @@
 namespace fr_client_library
 {
 // Current firmware queue depth (state frame mc_queue_len); nullopt when unknown or stale. Called
-// from the sender thread a few times per cmdT, so it must be thread-safe and cheap.
+// from the sender thread before sending a segment, so it must be thread-safe and cheap.
 using QueueDepthFn = std::function<std::optional<int>()>;
 // Do fresh state frames show the arm at this position? Same calling rules as QueueDepthFn.
 using AtRestFn = std::function<bool(const JointArray & target_deg)>;
@@ -55,64 +47,33 @@ using AtRestFn = std::function<bool(const JointArray & target_deg)>;
 struct ServoSenderOptions
 {
   int cmd_t_ms = 8;  // ServoJ's cmdT: whole ms in [1, 1000]; sdk_quirks S2: start at 125 Hz
-  int prefill = 3;   // standing segments before the first command and the target queue depth, in [0, 64]
+  // Firmware queue duration threshold in ms, in [0, 2000]; 0 disables shortening. When
+  // mc_queue_len * cmd_t_ms > max_queue_ms and cmd_t_ms > 1, segments are sent with cmd_t_ms - 1.
+  int max_queue_ms = 16;
   // The request timeout is the longest a stuck call can keep the stream silent. Measured on
   // hardware: 3.8 ms mean, 7.7 ms max (sdk_quirks S17); a full firmware queue holds a call for one
   // cmdT (S16).
   HttpOptions http{1000, 100};
-  // Feedback for the drift compensation. Empty: no compensation (eps stays 0). The target depth is
-  // `prefill`, with a dead band of +-0.5.
+  // Firmware queue depth feedback for max_queue_ms relief. Empty: always send nominal cmd_t_ms.
   QueueDepthFn queue_depth;
-  // Bandwidth of the depth loop. The queue is an integrator (1 / cmdT entries per second per unit
-  // eps), so this alone fixes the gains. 0.1 rad/s settles in about 40 s: slow enough to ignore
-  // jitter in the depth, fast enough for a drift that changes with temperature.
-  double loop_bandwidth_rad_s = 0.1;
   // SCHED_FIFO priority (1..99) for the sender thread; 0 leaves the scheduler alone. Needs
   // CAP_SYS_NICE or an rtprio limit; if refused the sender runs normally (realtimeGranted()).
-  // Not required: the firmware queue absorbs scheduling jitter up to about prefill * cmdT.
   int rt_priority = 0;
   // Idle pause (see above). Empty: the stream never pauses.
   AtRestFn at_rest;
-};
-
-// The drift compensation's PI loop on the firmware queue depth, without clock or thread: one depth
-// sample and the time since the previous one in, eps out (positive: send slower). After a prefill
-// the depth still shows the old queue, so the loop ignores it for 0.3 / bandwidth, then seeds its
-// filter with the next sample.
-class DepthLoop
-{
-public:
-  static constexpr double kMaxTrimPpm = 10000;
-
-  DepthLoop(double cmd_t_s, int target_depth, double bandwidth_rad_s);
-  void restart();                         // after a prefill; eps is kept
-  double update(int depth, double dt_s);  // returns eps
-  double eps() const {return eps_;}
-
-private:
-  double cmd_t_s_;
-  double target_;
-  double w_;
-  double settle_left_s_ = 0;
-  bool filter_valid_ = false;
-  double filtered_ = 0;  // low-passed queue depth
-  double integral_ = 0;  // in units of eps
-  double eps_ = 0;
 };
 
 class ServoSender
 {
 public:
   static constexpr std::size_t kQueueCapacity = 64;  // host side; 512 ms at 8 ms
-  static constexpr std::size_t kLead = 3;  // commands queued before the first send
 
   ServoSender(std::string ip, uint16_t port = 20003, ServoSenderOptions options = {});
-  ~ServoSender() {stop();}
+  ~ServoSender();
   ServoSender(const ServoSender &) = delete;
   ServoSender & operator=(const ServoSender &) = delete;
 
-  // Connects, calls ServoMoveStart and starts the thread, which sends the prefill once commands
-  // are queued (see kLead).
+  // Connects, calls ServoMoveStart and starts the sender thread.
   // `initial_deg` must be the robot's *actual* joint position (from a validated state frame,
   // never zeros: docs R3). Throws std::invalid_argument for bad options or non-finite input.
   ApiStatus start(const JointArray & initial_deg);
@@ -128,20 +89,17 @@ public:
   ApiError commError() const {return comm_error_.load();}
 
   // Realtime side, wait-free: the next segment. False (not queued) if the sender is not running,
-  // the value is non-finite, or the host queue is full (treat as a
-  // communication problem).
+  // the value is non-finite, or the host queue is full (treat as a communication problem).
   bool enqueue(const JointArray & joint_deg);
 
   // Paused because the arm stands (options.at_rest); nothing is being sent.
   bool paused() const {return paused_.load();}
 
   // ROBOT_FAULT / ESTOP: send nothing and discard what is queued on the host, until the next
-  // start() (after the operator has cleared the fault: a fresh session and prefill).
-  void halt() {halted_.store(true);}
+  // start() (after the operator has cleared the fault: a fresh session).
+  void halt();
 
 private:
-  using Clock = std::chrono::steady_clock;
-
   struct Command
   {
     JointArray q{};
@@ -149,33 +107,28 @@ private:
 
   void run();
   void stream();
-  bool send(const JointArray & q);  // false: transport error, the thread must end
-  bool prefillStanding();  // false: transport error
-  void resetStream();
-  void updateTrim(Clock::time_point now);
+  void waitForWork();
+  void wake();
+  int segmentCmdTMs() const;
+  bool send(const JointArray & q, int seg_cmd_t_ms);  // false: transport error, the thread must end
 
   ServoSenderOptions options_;
   RobotApi api_;
   std::thread thread_;
   SpscQueue<Command, kQueueCapacity> queue_;
+  sem_t sem_{};
   JointArray standing_{};
 
   std::atomic<bool> stop_{false};
   std::atomic<bool> running_{false};
   std::atomic<bool> halted_{false};
   std::atomic<ApiError> comm_error_{ApiError::None};
-  std::atomic<double> trim_ppm_{0};
   std::atomic<bool> rt_granted_{false};
   std::atomic<bool> paused_{false};
 
-  // Sender thread only. window_ holds commands i, i+1, ...; the next send is at i + frac_.
-  std::deque<JointArray> window_;
-  double frac_ = 0;
-  bool primed_ = false;
+  // Sender thread only.
   JointArray last_sent_{};
   bool have_last_sent_ = false;
-  DepthLoop loop_{0.008, 3, 0.1};  // replaced by start() with the options
-  Clock::time_point last_update_{};
 };
 
 }  // namespace fr_client_library

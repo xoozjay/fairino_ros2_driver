@@ -39,7 +39,7 @@
 | `http_connection.hpp` | XML-RPC 的 HTTP/1.1 长连接（poll 超时、遵守 `Connection: close`） |
 | `robot_api.hpp` | 类型化 XML-RPC 调用（驱动用到的那些），参数形状按 SDK 3.8.4；不含使能、模式、负载、工具等由操作者设置的调用 |
 | `instant_command.hpp` | 8080 通道（只有 STOP）：同步发送 + 按命令号等回执 |
-| `servo_sender.hpp` | 非实时发送线程：SPSC 队列 + 预填 + 按固件队列深度重采样补偿时钟偏差 |
+| `servo_sender.hpp` | 非实时发送线程：SPSC 队列 + 信号量唤醒直发，超 `max_queue_ms` 时单条 `cmdT` 减 1 ms 泄放 |
 | `fault_state.hpp` | 故障分级 `FaultClass`（`None`/`RobotFault`/`Estop`/`Comm`）与描述 |
 | `robot_model.hpp` | 控制器型号字符串 ↔ `fr_description` 机型对照表（10 行） |
 | `software_version.hpp` | 软件版本解析、白名单、状态帧长映射 |
@@ -51,8 +51,8 @@
   状态帧长由软件版本映射，**不靠帧长猜版本**；白名单之外的版本协议层大概率可用，但未验证。
 - **状态**：`read()` 用 `tryLatest()`，不阻塞、不做 I/O（接收线程正写入的那一刻沿用上一帧，过期照样按通信故障处理）；
   断线由接收线程报告，重连交给上层。
-- **伺服**：一条命令 = 一段 `cmdT`，按序各发一次（不跳过、不重复，落后时追赶）；
-  `start()` 与空闲停发后的恢复都先预填 `prefill`（默认 3）段原地不动指令作抖动缓冲；
+- **伺服**：`enqueue()` 写入无锁队列并经信号量立即唤醒发送线程，按序各发一次（零预填、不跳过、不重复，落后时连续追赶）；
+  当 `mc_queue_len * cmd_t_ms > max_queue_ms`（默认 16 ms）且 `cmd_t_ms > 1` 时，单条 `ServoJ` 临时发送 `cmd_t_ms - 1` 泄放固件堆积；
   `halt()` 停发并丢弃主机队列，直到下一次 `start()`。控制器拒绝（返回码）只计数，传输错误结束线程且不重试。
 - **即时指令**：发指令后等回执并按命令号匹配；超时或 I/O 错误即断开连接，不自动重连。
 - **参数校验**：NaN/inf 与越界参数在发送前拒绝（`InvalidArgument`），不关闭连接。

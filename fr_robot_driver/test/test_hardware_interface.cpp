@@ -237,7 +237,7 @@ TEST(HardwareInterface, ActivationStartsAtTheActualPositionAndStreamsCommands)
   }
   const auto sent = r.fake.servoJ();
   ASSERT_GE(sent.size(), 20u);
-  EXPECT_NEAR(sent.front()[0], 12.5, 1e-6);            // the prefill stands still at the actual position
+  EXPECT_NEAR(sent.front()[0], 12.5, 1e-6);            // the first segment goes out at the actual position
   EXPECT_NEAR(sent.back()[0], 12.5 + 0.001 * 19 / kDeg * 1.0, 0.1);   // and the stream follows the command
 }
 
@@ -631,28 +631,27 @@ TEST(Gripper, ActivationOnlyOnRequestAndOnlyOnce)
   EXPECT_EQ(r.fake.count("ActGripper"), 1);
 }
 
-TEST(HardwareInterface, TheStreamPausesWhileTheArmStandsAndResumesWithAPrefill)
+TEST(HardwareInterface, TheStreamPausesWhileTheArmStandsAndResumesDirectly)
 {
   Rig r;
   ASSERT_TRUE(r.configure());
   ASSERT_TRUE(r.activate());
   auto cmd = r.rm->claim_command_interface(kPan);
   r.run(20);
-  const auto standing = r.fake.servoJ().size();     // the prefill and a repeat, then nothing
+  ASSERT_TRUE(r.waitStatus([](const auto & s) {return Rig::value(s, "servo_stream") == "paused";}));
+  const auto standing = r.fake.servoJ().size();
   r.run(50);
   EXPECT_EQ(r.fake.servoJ().size(), standing);
-  ASSERT_TRUE(r.waitStatus([](const auto & s) {return Rig::value(s, "servo_stream") == "paused";}));
 
-  for (int i = 1; i <= 50; ++i) {                   // a ramp: streams again
+  for (int i = 1; i <= 50; ++i) {                   // a ramp: streams again directly without prefill
     r.cycle([&] {(void)cmd.set_value(i * 0.5 * kDeg);});
   }
-  const auto sent = r.fake.servoJ();
-  ASSERT_GT(sent.size(), standing + 40);
-  for (std::size_t i = standing; i < standing + 3; ++i) {
-    EXPECT_NEAR(sent[i][0], 0.0, 1e-9) << i;         // the prefill stands where the arm stood
-  }
   ASSERT_TRUE(cycleUntil(r, [&] {return std::abs(r.fake.servoJ().back()[0] - 25.0) < 1e-6;}));
+  const auto sent = r.fake.servoJ();
+  ASSERT_GT(sent.size(), standing);
+  EXPECT_NEAR(sent[standing][0], 0.5, 1e-6);         // first command after pause goes out directly
   r.run(20);
+  ASSERT_TRUE(r.waitStatus([](const auto & s) {return Rig::value(s, "servo_stream") == "paused";}));
   const auto stopped = r.fake.servoJ().size();
   r.run(30);
   EXPECT_EQ(r.fake.servoJ().size(), stopped);        // standing again: paused

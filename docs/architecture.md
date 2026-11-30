@@ -209,11 +209,10 @@ flowchart BT
         model["robot_model<br/>型号字符串 → fr_description 机型"]
     end
     spsc["SpscQueue<br/>有界无锁，单生产者单消费者"]
-    loop["DepthLoop<br/>队列深度 PI 环"]
 
     api["RobotApi<br/>类型化 XML-RPC 调用"]
     recv["StateReceiver<br/>接收线程，保留最新一帧"]
-    send["ServoSender<br/>发送线程：预填、重采样、空闲停发"]
+    send["ServoSender<br/>发送线程：信号量唤醒直发、超阈值减 1 ms、空闲停发"]
     gs["GripperSender<br/>发送线程：只保留最新一条"]
     inst["InstantCommandChannel<br/>STOP，同步等回执"]
 
@@ -227,7 +226,6 @@ flowchart BT
     fault --> state
     send --> api
     send --> spsc
-    send --> loop
     gs --> api
     inst --> sock
     api --> ver
@@ -257,7 +255,7 @@ flowchart LR
         rx["TCP 20004 → FrameParser"]
     end
     subgraph T4["ServoSender 线程（可选 SCHED_FIFO）"]
-        tx["重采样 → ServoJ（20003）"]
+        tx["直发 ServoJ（20003）<br/>超 max_queue_ms 时单条 cmdT-1ms"]
     end
     subgraph T5["GripperSender 线程"]
         gx["MoveGripper（20003）"]
@@ -267,7 +265,7 @@ flowchart LR
     end
 
     newest[("最新帧<br/>newest_mutex_")]
-    q[("SpscQueue<br/>64 条，无锁")]
+    q[("SpscQueue + sem_t<br/>64 条，无锁唤醒")]
     slot[("待发夹爪命令<br/>一个槽，mutex + cv")]
     atom[("原子量<br/>fault_class_、gripper_busy_、<br/>gripper_epoch_、gripper_finished_")]
     gm[("gripper_goal_mutex_<br/>实时线程只 try_lock")]
@@ -318,18 +316,18 @@ sequenceDiagram
         Note over HW: ProtectiveStop::StepLimit<br/>返回 DEACTIVATE → INACTIVE
     else 放行
         Gate-->>HW: Send(target)
-        HW->>Q: enqueue(target)
+        HW->>Q: enqueue(target) + sem_post
     end
-    loop 每 cmdT·(1+eps)
-        Q->>SS: 取命令（攒够 kLead=3 条才开始）
-        SS->>SS: 折线上线性插值重采样<br/>DepthLoop 按 mc_queue_len 调 eps（±1%）
-        SS->>FW: ServoJ(q, cmdT)（20003）
+    loop 唤醒即发（无等待）
+        Q->>SS: pop 命令（不攒点、不重采样）
+        SS->>SS: mc_queue_len * cmdT > max_queue_ms?<br/>是则单条 cmdT 减 1 ms
+        SS->>FW: ServoJ(q, seg_cmdT)（20003）
     end
-    FW->>FW: 队列目标深度 = prefill（3）<br/>1 kHz 插补执行
+    FW->>FW: 1 kHz 插补执行
     FW-->>SR: 状态帧（20004，8 ms）<br/>jt_cur_pos、mc_queue_len、故障位
 ```
 
-- 命令到实际运动的跟随滞后约 116–133 ms（S19），其中约 48 ms 是 `kLead` 3 条与 `prefill` 3 条的缓冲。
+- 去掉了主机侧 `kLead` 攒点与 `prefill` 预填缓冲，命令经 `SpscQueue` 立即唤醒发送线程直发。
 - 控制周期快于 cmdT 时按整数倍抽取（`ratio = update_rate × cmd_t_ms / 1000`）。
 - 停发 ServoJ 不会让机械臂立即停下，固件会走完队列里的段；无故障的主动停用先发 STOP（8080）清空队列。
 
@@ -338,17 +336,12 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> Stopped
-    Stopped --> WaitLead: start(actual)<br/>连接、ServoMoveStart
-    WaitLead --> Prefill: 主机队列攒够 kLead 条
-    Prefill --> Streaming: 发原地不动段<br/>直到估计深度达到 prefill
-    Streaming --> Streaming: 每 cmdT·(1+eps) 发一段
-    Streaming --> Starved: 生产者迟到，窗口不足
-    Starved --> Streaming: 命令到达，不补发欠下的段
+    Stopped --> Streaming: start(actual)<br/>连接、ServoMoveStart
+    Streaming --> Streaming: 唤醒即按序直发<br/>超 max_queue_ms 时单条 cmdT - 1 ms
     Streaming --> Paused: 要发的点与上一段相同<br/>且状态帧显示已到位（S18）
-    Paused --> WaitLead: 收到不同的命令
+    Paused --> Streaming: 收到不同的命令（无预填直发）
     Streaming --> Halted: halt()（故障）
     Paused --> Halted: halt()
-    Prefill --> Halted: halt()
     Halted --> Halted: 丢弃主机队列
     Halted --> Stopped: stop()：ServoMoveEnd
     Streaming --> Dead: 传输错误（不重试）
@@ -356,8 +349,8 @@ stateDiagram-v2
     Stopped --> [*]
 ```
 
-`Paused` 时控制器队列排空，`MoveGripper` 才会被执行（G8）；从 `Paused` 恢复与 `start()` 相同，先攒 `kLead` 条再预填。
-`Starved` 只是等数据，不重新预填。`Dead` 由下一次 `read()` 以 `CommReason::ServoFailed` 报为通信故障。
+`Paused` 时控制器队列排空，`MoveGripper` 才会被执行（G8）；从 `Paused` 恢复时收到第一个新目标直接发出，不再预填。
+`Dead` 由下一次 `read()` 以 `CommReason::ServoFailed` 报为通信故障。
 
 ## 7. read() / write() 决策
 

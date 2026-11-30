@@ -4,11 +4,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <algorithm>
 #include <iostream>
 #include <limits>
 #include <mutex>
-#include <numeric>
 #include <optional>
 #include <thread>
 
@@ -40,8 +38,6 @@ public:
             bodies_.push_back(body);
             if (method == "ServoJ") {
               ++servo_j_;
-              advance();
-              level_ += 1.0;
               answer = servo_j_answer_;
               if (close_after_ > 0 && servo_j_ >= close_after_) {return;}
             } else if (method == "ServoMoveStart") {
@@ -77,6 +73,26 @@ public:
     }
     return out;
   }
+  // cmdT parameter (5th XML-RPC param, 3rd scalar <param><value><double>) of every ServoJ received
+  std::vector<double> servoJCmdTs() const
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    std::vector<double> out;
+    const std::string tag = "<param><value><double>";
+    for (const auto & b : bodies_) {
+      if (b.find("<methodName>ServoJ<") == std::string::npos) {continue;}
+      std::size_t pos = 0;
+      for (int i = 0; i < 3; ++i) {
+        pos = b.find(tag, pos);
+        if (pos == std::string::npos) {break;}
+        pos += tag.size();
+      }
+      if (pos != std::string::npos) {
+        out.push_back(std::stod(b.substr(pos, b.find("</double>", pos) - pos)));
+      }
+    }
+    return out;
+  }
   int servoJCount() const {std::lock_guard<std::mutex> l(mutex_); return servo_j_;}
 
   void setServoJAnswer(int v) {std::lock_guard<std::mutex> l(mutex_); servo_j_answer_ = v;}
@@ -84,35 +100,8 @@ public:
   void closeAfterServoJ(int n) {std::lock_guard<std::mutex> l(mutex_); close_after_ = n;}
   void delayServoJ(int ms) {delay_ms_ = ms;}
 
-  // The firmware queue: every ServoJ adds a segment, which the controller's own clock plays in
-  // cmd_t_ms * (1 + drift_ppm * 1e-6) of host time. Positive drift: the controller is the slower.
-  void playSegments(double cmd_t_ms, double drift_ppm)
-  {
-    std::lock_guard<std::mutex> l(mutex_);
-    segment_s_ = cmd_t_ms * 1e-3 * (1.0 + drift_ppm * 1e-6);
-    last_ = std::chrono::steady_clock::now();
-  }
-  int depth()
-  {
-    std::lock_guard<std::mutex> l(mutex_);
-    advance();
-    return static_cast<int>(std::ceil(level_));
-  }
-
 private:
-  void advance()  // mutex_ held
-  {
-    const auto now = std::chrono::steady_clock::now();
-    if (segment_s_ > 0) {
-      level_ = std::max(0.0, level_ - std::chrono::duration<double>(now - last_).count() / segment_s_);
-    }
-    last_ = now;
-  }
-
   mutable std::mutex mutex_;
-  double segment_s_ = 0;
-  double level_ = 0;
-  std::chrono::steady_clock::time_point last_{};
   std::vector<std::string> methods_;
   std::vector<std::string> bodies_;
   int servo_j_ = 0;
@@ -123,11 +112,11 @@ private:
   FakeServer server_;  // last: its thread uses the members above
 };
 
-ServoSenderOptions opts(int cmd_t_ms, int prefill = 0)
+ServoSenderOptions opts(int cmd_t_ms, int max_queue_ms = 50)
 {
   ServoSenderOptions o;
   o.cmd_t_ms = cmd_t_ms;
-  o.prefill = prefill;
+  o.max_queue_ms = max_queue_ms;
   o.http = HttpOptions{500, 300};
   return o;
 }
@@ -150,33 +139,22 @@ bool waitUntil(Pred p, int timeout_ms = 2000)
 TEST(ServoSender, StartStreamStopInOrder)
 {
   Controller c;
-  ServoSender s("127.0.0.1", c.port(), opts(5, 2));
+  ServoSender s("127.0.0.1", c.port(), opts(5));
   ASSERT_TRUE(s.start({1.5, 2, 3, 4, 5, 6}).ok());
   for (const double v : {9.0, 10.0, 11.0}) {ASSERT_TRUE(s.enqueue(joint1(v)));}
-  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 5;}));
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 3;}));
   EXPECT_TRUE(s.running());
   EXPECT_TRUE(s.stop().ok());
   EXPECT_FALSE(s.running());
 
   const auto m = c.methods();
-  ASSERT_EQ(m.size(), 7u);
+  ASSERT_EQ(m.size(), 5u);
   EXPECT_EQ(m.front(), "ServoMoveStart");
   EXPECT_EQ(m[1], "ServoJ");
   EXPECT_EQ(m.back(), "ServoMoveEnd");
   EXPECT_NE(c.lastServoJ().find("<param><value><double>0.005000</double></value></param>"),
     std::string::npos);                                   // cmdT = configured period
-  EXPECT_EQ(c.servoJFirstJoints(), (std::vector<double>{1.5, 1.5, 9, 10, 11}));
-}
-
-TEST(ServoSender, PrefillStandsStillAtTheInitialPositionBeforeAnyCommand)
-{
-  Controller c;
-  ServoSender s("127.0.0.1", c.port(), opts(5, 4));
-  ASSERT_TRUE(s.start(joint1(3.0)).ok());
-  for (const double v : {10.0, 11.0, 12.0}) {ASSERT_TRUE(s.enqueue(joint1(v)));}  // already waiting
-  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 7;}));
-  s.stop();
-  EXPECT_EQ(c.servoJFirstJoints(), (std::vector<double>{3, 3, 3, 3, 10, 11, 12}));
+  EXPECT_EQ(c.servoJFirstJoints(), (std::vector<double>{9, 10, 11}));
 }
 
 TEST(ServoSender, EveryCommandIsSentOnceInOrder)
@@ -214,7 +192,7 @@ TEST(ServoSender, SlowCallsAreCaughtUpNotSkipped)
 TEST(ServoSender, FullHostQueueRefuses)
 {
   Controller c;
-  c.delayServoJ(2);                          // slower than the burst below, which takes microseconds
+  c.delayServoJ(10);                         // slower than the burst below, which takes microseconds
   ServoSender s("127.0.0.1", c.port(), opts(5));
   ASSERT_TRUE(s.start(joint1(0)).ok());
   int accepted = 0;
@@ -233,21 +211,23 @@ TEST(ServoSender, HaltDiscardsWhatIsQueuedAndSendsNothingMore)
 {
   Controller c;
   c.delayServoJ(50);                         // keeps the sender busy so commands wait on the host
-  ServoSender s("127.0.0.1", c.port(), opts(5, 2));
+  ServoSender s("127.0.0.1", c.port(), opts(5));
   ASSERT_TRUE(s.start(joint1(0)).ok());
   for (int i = 1; i <= 10; ++i) {ASSERT_TRUE(s.enqueue(joint1(i)));}
-  std::this_thread::sleep_for(20ms);         // the first prefill call is in flight
+  std::this_thread::sleep_for(20ms);         // the first command is in flight
   s.halt();
   std::this_thread::sleep_for(150ms);        // the call in flight returns, then the halt discards
   const int frozen = c.servoJCount();
-  EXPECT_LE(frozen, 2);                      // at most the prefill calls that were already going
+  EXPECT_LE(frozen, 2);                      // at most the in-flight call (and maybe one before halt)
   std::this_thread::sleep_for(100ms);
   EXPECT_EQ(c.servoJCount(), frozen);        // nothing is sent while halted
   for (const double v : {18.0, 19.0, 20.0}) {s.enqueue(joint1(v));}
   std::this_thread::sleep_for(100ms);
   EXPECT_EQ(c.servoJCount(), frozen);        // nor anything queued later
   s.stop();
-  for (const double x : c.servoJFirstJoints()) {EXPECT_EQ(x, 0);}  // only the prefill got out
+  const auto sent = c.servoJFirstJoints();
+  ASSERT_GE(sent.size(), 1u);
+  EXPECT_EQ(sent.front(), 1.0);
 }
 
 TEST(ServoSender, ControllerRejectionIsNotFatal)
@@ -281,13 +261,13 @@ TEST(ServoSender, StartFailsWhenServoMoveStartIsRefused)
 {
   Controller c;
   c.setStartAnswer(7);
-  ServoSender s("127.0.0.1", c.port(), opts(5, 2));
+  ServoSender s("127.0.0.1", c.port(), opts(5));
   const auto st = s.start(joint1(0));
   EXPECT_EQ(st.error, ApiError::Controller);
   EXPECT_EQ(st.code, 7);
   EXPECT_FALSE(s.running());
   std::this_thread::sleep_for(30ms);
-  EXPECT_EQ(c.servoJCount(), 0);             // not even the prefill
+  EXPECT_EQ(c.servoJCount(), 0);
 }
 
 TEST(ServoSender, StartFailsWithoutController)
@@ -307,8 +287,8 @@ TEST(ServoSender, BadInputsAreRefused)
   Controller c;
   EXPECT_THROW(ServoSender("127.0.0.1", c.port(), opts(0)).start(joint1(0)), std::invalid_argument);
   EXPECT_THROW(ServoSender("127.0.0.1", c.port(), opts(1001)).start(joint1(0)), std::invalid_argument);
-  EXPECT_THROW(ServoSender("127.0.0.1", c.port(), opts(5, 65)).start(joint1(0)), std::invalid_argument);
   EXPECT_THROW(ServoSender("127.0.0.1", c.port(), opts(5, -1)).start(joint1(0)), std::invalid_argument);
+  EXPECT_THROW(ServoSender("127.0.0.1", c.port(), opts(5, 2001)).start(joint1(0)), std::invalid_argument);
   ServoSender s("127.0.0.1", c.port(), opts(5));
   EXPECT_THROW(s.start({0, 0, std::nan(""), 0, 0, 0}), std::invalid_argument);
 
@@ -320,123 +300,6 @@ TEST(ServoSender, BadInputsAreRefused)
   ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 3;}));
   s.stop();
   EXPECT_EQ(c.servoJFirstJoints(), (std::vector<double>{5, 6, 7}));  // the bad ones never went out
-}
-
-// ---- drift compensation ----------------------------------------------------------------------
-
-// The loop alone, on simulated time. Production settings: cmdT 8 ms, target depth 3, 0.1 rad/s.
-namespace
-{
-constexpr double kCmdTs = 0.008;
-constexpr int kTarget = 3;
-constexpr double kBandwidth = 0.1;
-constexpr double kSettleS = 0.3 / kBandwidth;  // the depth after a prefill is ignored this long
-
-// Feeds `depth` every cmdT for `seconds`; returns the last eps.
-double feed(DepthLoop & loop, int depth, double seconds)
-{
-  double eps = loop.eps();
-  for (double t = 0; t < seconds; t += kCmdTs) {
-    eps = loop.update(depth, kCmdTs);
-  }
-  return eps;
-}
-}  // namespace
-
-TEST(DepthLoop, IgnoresTheDepthRightAfterAPrefill)
-{
-  DepthLoop loop(kCmdTs, kTarget, kBandwidth);
-  EXPECT_EQ(feed(loop, 255, kSettleS - 2 * kCmdTs), 0.0);
-}
-
-TEST(DepthLoop, LeavesEpsAloneAtTheTargetDepth)
-{
-  DepthLoop loop(kCmdTs, kTarget, kBandwidth);
-  EXPECT_EQ(feed(loop, kTarget, kSettleS + 60), 0.0);
-}
-
-TEST(DepthLoop, SendsSlowerWhenTheQueueIsDeepAndFasterWhenItIsShallow)
-{
-  DepthLoop deep(kCmdTs, kTarget, kBandwidth);
-  EXPECT_GT(feed(deep, kTarget + 2, kSettleS + 1), 0.0);
-  DepthLoop shallow(kCmdTs, kTarget, kBandwidth);
-  EXPECT_LT(feed(shallow, kTarget - 2, kSettleS + 1), 0.0);
-}
-
-TEST(DepthLoop, EpsIsLimitedToOnePercent)
-{
-  DepthLoop loop(kCmdTs, kTarget, kBandwidth);
-  EXPECT_EQ(feed(loop, 255, kSettleS + 60), DepthLoop::kMaxTrimPpm * 1e-6);
-  DepthLoop empty(kCmdTs, kTarget, kBandwidth);
-  EXPECT_EQ(feed(empty, 0, kSettleS + 600), -DepthLoop::kMaxTrimPpm * 1e-6);
-}
-
-TEST(DepthLoop, ARestartKeepsEps)
-{
-  DepthLoop loop(kCmdTs, kTarget, kBandwidth);
-  const double eps = feed(loop, kTarget + 2, kSettleS + 5);
-  ASSERT_GT(eps, 0.0);
-  loop.restart();
-  EXPECT_EQ(feed(loop, 0, kSettleS - 2 * kCmdTs), eps);
-}
-
-// The loop closed over a model of the firmware queue whose clock is `drift_ppm` slower than the
-// host's (S17: about +1000 ppm on the real controller). Every send adds a segment; in the time to
-// the next send, cmdT * (1 + eps), the controller plays cmdT * (1 + eps) / (cmdT * (1 + drift))
-// segments. The queue starts at the target, as after a prefill. Drifts: the measured one and three
-// times it, both signs. Limit: starting from eps = 0, a controller 4000 ppm or more faster than the
-// host empties the queue before the loop has caught up (TODO.md).
-class DriftCompensation : public ::testing::TestWithParam<double> {};
-
-TEST_P(DriftCompensation, KeepsTheQueueAtTheTargetDepth)
-{
-  const double drift = GetParam() * 1e-6;
-  DepthLoop loop(kCmdTs, kTarget, kBandwidth);
-  double level = kTarget;
-  int min_depth = kTarget;
-  int min_settled = kTarget;
-  int max_settled = kTarget;
-  double eps = 0;
-  for (double t = 0; t < 600; ) {
-    const int depth = static_cast<int>(std::ceil(level));
-    min_depth = std::min(min_depth, depth);
-    if (t > 120) {  // a few time constants of the loop (1 / bandwidth = 10 s)
-      min_settled = std::min(min_settled, depth);
-      max_settled = std::max(max_settled, depth);
-    }
-    const double dt = kCmdTs * (1.0 + eps);
-    eps = loop.update(depth, dt);
-    level = std::max(0.0, level + 1.0 - dt / (kCmdTs * (1.0 + drift)));
-    t += dt;
-  }
-  EXPECT_GE(min_depth, 1) << "the firmware queue ran empty";
-  EXPECT_GE(min_settled, kTarget - 1);
-  EXPECT_LE(max_settled, kTarget + 1);
-  EXPECT_NEAR(eps, drift, 1e-4) << "eps follows the drift";
-}
-
-INSTANTIATE_TEST_SUITE_P(Drift, DriftCompensation, ::testing::Values(1000.0, -1000.0, 3000.0, -3000.0));
-
-// A straight ramp cannot tell interpolation from extrapolation, a zigzag can: every sent point
-// must lie between the commands it interpolates, so inside [0, 1].
-TEST(ServoSender, TrimmedSendsStayOnThePolylineOfTheCommands)
-{
-  Controller c;
-  ServoSenderOptions o = opts(2, 3);
-  o.queue_depth = []() -> std::optional<int> {return 200;};   // far too deep: the trim goes to +1 %
-  o.loop_bandwidth_rad_s = 4.0;                               // and gets there right after the settling
-  ServoSender s("127.0.0.1", c.port(), o);
-  ASSERT_TRUE(s.start(joint1(0)).ok());
-  const auto t0 = std::chrono::steady_clock::now();
-  for (int i = 0; i < 500; ++i) {            // at 1 % the fraction wraps every 100 sends
-    std::this_thread::sleep_until(t0 + 2ms * i);
-    ASSERT_TRUE(s.enqueue(joint1(i % 2)));
-  }
-  s.stop();
-  for (const double v : c.servoJFirstJoints()) {
-    EXPECT_GE(v, -1e-6);
-    EXPECT_LE(v, 1.0 + 1e-6);
-  }
 }
 
 TEST(ServoSender, RealtimePriorityIsOptionalAndNeverFatal)
@@ -463,18 +326,102 @@ TEST(ServoSender, RealtimePriorityIsOptionalAndNeverFatal)
 TEST(ServoSender, WithoutDepthInformationTheStreamIsUntouched)
 {
   Controller c;
-  ServoSenderOptions o = opts(2, 1);
+  ServoSenderOptions o = opts(2, 50);
   o.queue_depth = []() -> std::optional<int> {return std::nullopt;};
   ServoSender s("127.0.0.1", c.port(), o);
   ASSERT_TRUE(s.start(joint1(0)).ok());
-  std::vector<double> expected{0};
+  std::vector<double> expected;
   for (int i = 0; i < 30; ++i) {
     ASSERT_TRUE(s.enqueue(joint1(i)));
     expected.push_back(i);
   }
-  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 31;}));
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 30;}));
   s.stop();
   EXPECT_EQ(c.servoJFirstJoints(), expected);
+  for (const double cmd_t : c.servoJCmdTs()) {
+    EXPECT_DOUBLE_EQ(cmd_t, 0.002);
+  }
+}
+
+TEST(ServoSender, ShortensCmdTByOneMsWhenFirmwareQueueExceedsThreshold)
+{
+  Controller c;
+  std::atomic<int> depth{6};  // 6 * 8 ms = 48 ms <= 50 ms
+  ServoSenderOptions o = opts(8, 50);
+  o.queue_depth = [&depth]() -> std::optional<int> {return depth.load();};
+  ServoSender s("127.0.0.1", c.port(), o);
+  ASSERT_TRUE(s.start(joint1(0)).ok());
+
+  ASSERT_TRUE(s.enqueue(joint1(1)));
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 1;}));
+
+  depth = 7;                  // 7 * 8 ms = 56 ms > 50 ms -> 7 ms
+  ASSERT_TRUE(s.enqueue(joint1(2)));
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 2;}));
+
+  depth = 6;                  // 6 * 8 ms = 48 ms <= 50 ms -> back to 8 ms
+  ASSERT_TRUE(s.enqueue(joint1(3)));
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 3;}));
+  s.stop();
+
+  const auto cmd_ts = c.servoJCmdTs();
+  ASSERT_EQ(cmd_ts.size(), 3u);
+  EXPECT_DOUBLE_EQ(cmd_ts[0], 0.008);
+  EXPECT_DOUBLE_EQ(cmd_ts[1], 0.007);
+  EXPECT_DOUBLE_EQ(cmd_ts[2], 0.008);
+}
+
+TEST(ServoSender, MaxQueueMsZeroDisablesShortening)
+{
+  Controller c;
+  ServoSenderOptions o = opts(8, 0);
+  o.queue_depth = []() -> std::optional<int> {return 200;};
+  ServoSender s("127.0.0.1", c.port(), o);
+  ASSERT_TRUE(s.start(joint1(0)).ok());
+  for (int i = 1; i <= 3; ++i) {ASSERT_TRUE(s.enqueue(joint1(i)));}
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 3;}));
+  s.stop();
+  for (const double cmd_t : c.servoJCmdTs()) {
+    EXPECT_DOUBLE_EQ(cmd_t, 0.008);
+  }
+}
+
+TEST(ServoSender, CmdTOneMsNeverShortensToZero)
+{
+  Controller c;
+  ServoSenderOptions o = opts(1, 5);
+  o.queue_depth = []() -> std::optional<int> {return 100;};
+  ServoSender s("127.0.0.1", c.port(), o);
+  ASSERT_TRUE(s.start(joint1(0)).ok());
+  for (int i = 1; i <= 3; ++i) {ASSERT_TRUE(s.enqueue(joint1(i)));}
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 3;}));
+  s.stop();
+  for (const double cmd_t : c.servoJCmdTs()) {
+    EXPECT_DOUBLE_EQ(cmd_t, 0.001);
+  }
+}
+
+TEST(ServoSender, PausedResumesImmediatelyWithoutPrefill)
+{
+  Controller c;
+  ServoSenderOptions o = opts(5);
+  o.at_rest = [](const JointArray & q) {return q[0] == 0.0;};
+  ServoSender s("127.0.0.1", c.port(), o);
+  ASSERT_TRUE(s.start(joint1(0)).ok());
+
+  ASSERT_TRUE(s.enqueue(joint1(0)));
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 1;}));
+  ASSERT_TRUE(s.enqueue(joint1(0)));
+  ASSERT_TRUE(waitUntil([&] {return s.paused();}));
+  const int before = c.servoJCount();
+
+  ASSERT_TRUE(s.enqueue(joint1(2.5)));
+  ASSERT_TRUE(waitUntil([&] {return !s.paused() && c.servoJCount() > before;}));
+  s.stop();
+
+  const auto sent = c.servoJFirstJoints();
+  ASSERT_EQ(sent.size(), static_cast<std::size_t>(before + 1));
+  EXPECT_DOUBLE_EQ(sent.back(), 2.5);
 }
 
 // Opt-in: FR_SIM_IP=192.168.58.2. Moves joint 1 of the simulated robot by a few degrees and back.
@@ -496,12 +443,12 @@ TEST(Simulator, ServoJMovesJointOneAndBack)
   JointArray home;
   for (int i = 0; i < 6; ++i) {home[i] = snap.state.jt_cur_pos[i];}
   const auto position = [&] {
-      std::this_thread::sleep_for(150ms);   // the prefill delays the motion by prefill * cmdT
+      std::this_thread::sleep_for(120ms);   // wait for queued segments + state frame
       receiver.latest(snap);
       return snap.state.jt_cur_pos[0];
     };
 
-  ServoSender sender(ip);   // default prefill 3
+  ServoSender sender(ip);
   const auto started = sender.start(home);
   ASSERT_TRUE(started.ok()) << "ServoMoveStart: error " << static_cast<int>(started.error)
                             << " code " << started.code << " " << started.message;
@@ -532,5 +479,5 @@ TEST(Simulator, ServoJMovesJointOneAndBack)
   EXPECT_EQ(sender.commError(), ApiError::None);
   EXPECT_NEAR(moved, home[0] + 8.0, 1.0);
   EXPECT_NEAR(back, home[0], 0.5);
-  EXPECT_LE(max_queue, 10) << "firmware queue should stay near the prefill depth";
+  EXPECT_LE(max_queue, 10) << "firmware queue should stay shallow";
 }

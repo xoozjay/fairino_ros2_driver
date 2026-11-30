@@ -113,7 +113,7 @@ stateDiagram-v2
    - ESTOP 时**拒绝**；COMM 故障时拒绝
 3. 等待状态帧中故障位清零；`ResetAllError` 不会掉使能（F5），但仍以 `rbtEnableState` 为准
 4. `ros2 control set_hardware_component_state fr_robot active`
-5. 激活即以**实际关节位置**重新 `ServoSender::start(actual)`（新的伺服会话，清空主机队列并重新预填；故障后固件队列大概率是空的），
+5. 激活即以**实际关节位置**重新 `ServoSender::start(actual)`（新的伺服会话，清空主机队列；故障后固件队列大概率是空的），
    之后的目标从实际位置起用斜坡，不能一步跳回（sdk_quirks S11）
 
 > 第 2–5 步可以后续合并为一个 `recover` 服务，但**触发仍必须来自操作者**。
