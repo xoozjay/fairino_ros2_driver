@@ -346,6 +346,8 @@ TEST(ServoSender, ShortensCmdTByOneMsWhileFirmwareQueueIsNotEmpty)
   std::atomic<int> depth{0};
   ServoSenderOptions o = opts(8);
   o.queue_depth = [&depth]() -> std::optional<int> {return depth.load();};
+  std::vector<int> shortened_at;  // sender thread only until stop()
+  o.on_shorten = [&shortened_at](int d) {shortened_at.push_back(d);};
   ServoSender s("127.0.0.1", c.port(), o);
   ASSERT_TRUE(s.start(joint1(0)).ok());
 
@@ -366,6 +368,7 @@ TEST(ServoSender, ShortensCmdTByOneMsWhileFirmwareQueueIsNotEmpty)
   EXPECT_DOUBLE_EQ(cmd_ts[0], 0.008);
   EXPECT_DOUBLE_EQ(cmd_ts[1], 0.007);
   EXPECT_DOUBLE_EQ(cmd_ts[2], 0.008);
+  EXPECT_EQ(shortened_at, std::vector<int>{1});
 }
 
 TEST(ServoSender, CmdTOneMsNeverShortensToZero)
@@ -381,6 +384,44 @@ TEST(ServoSender, CmdTOneMsNeverShortensToZero)
   for (const double cmd_t : c.servoJCmdTs()) {
     EXPECT_DOUBLE_EQ(cmd_t, 0.001);
   }
+}
+
+TEST(ServoSender, ReliefCooldownSuppressesConsecutiveShortening)
+{
+  Controller c;
+  ServoSenderOptions o = opts(8);
+  o.relief_cooldown_ms = 40;
+  o.queue_depth = []() -> std::optional<int> {return 1;};
+  std::vector<int> shortened_at;  // sender thread only until stop()
+  o.on_shorten = [&shortened_at](int d) {shortened_at.push_back(d);};
+  ServoSender s("127.0.0.1", c.port(), o);
+  ASSERT_TRUE(s.start(joint1(0)).ok());
+
+  ASSERT_TRUE(s.enqueue(joint1(1)));
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 1;}));
+
+  ASSERT_TRUE(s.enqueue(joint1(2)));  // within 40 ms cooldown -> nominal 8 ms
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 2;}));
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  ASSERT_TRUE(s.enqueue(joint1(3)));  // after cooldown -> 7 ms
+  ASSERT_TRUE(waitUntil([&] {return c.servoJCount() >= 3;}));
+  s.stop();
+
+  const auto cmd_ts = c.servoJCmdTs();
+  ASSERT_EQ(cmd_ts.size(), 3u);
+  EXPECT_DOUBLE_EQ(cmd_ts[0], 0.007);
+  EXPECT_DOUBLE_EQ(cmd_ts[1], 0.008);
+  EXPECT_DOUBLE_EQ(cmd_ts[2], 0.007);
+  EXPECT_EQ(shortened_at, (std::vector<int>{1, 1}));
+}
+
+TEST(ServoSender, RejectsNegativeReliefCooldown)
+{
+  Controller c;
+  ServoSenderOptions o = opts(8);
+  o.relief_cooldown_ms = -1;
+  EXPECT_THROW(ServoSender("127.0.0.1", c.port(), o).start(joint1(0)), std::invalid_argument);
 }
 
 TEST(ServoSender, PausedResumesImmediatelyWithoutPrefill)

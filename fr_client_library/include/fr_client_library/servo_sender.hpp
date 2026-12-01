@@ -7,10 +7,11 @@
 //  * Zero host-side buffering delay: enqueue() pushes to a wait-free SPSC queue and wakes the
 //    sender thread at once. The thread sends every queued segment immediately in order (no prefill,
 //    no lead window, no separate host timer). The SPSC queue only absorbs brief network jitter.
-//  * Drift relief (options.queue_depth): the controller plays segments about 1000 ppm slower than
-//    the host sends them, so the firmware queue would grow over long motions (S17). While
-//    mc_queue_len is 0, segments go out with the nominal cmd_t_ms; whenever it is above 0 (and
-//    cmd_t_ms > 1), the segment is sent with (cmd_t_ms - 1) ms.
+//  * Drift relief (options.queue_depth, options.relief_cooldown_ms): the controller plays segments
+//    about 1000 ppm slower than the host sends them, so the firmware queue would grow over long
+//    motions (S17). While mc_queue_len is 0, segments go out with the nominal cmd_t_ms; whenever it
+//    is above 0 (and cmd_t_ms > 1), a segment is sent with (cmd_t_ms - 1) ms, followed by a
+//    relief_cooldown_ms (default 192 ms) cooldown before shortening again.
 //  * Idle pause (options.at_rest): while the arm stands, nothing is sent (sdk_quirks S18). As soon
 //    as the next target is bit for bit the one sent last and the state frames show the arm there,
 //    the stream pauses (no ServoMoveEnd); the queue drains and the robot holds. The first command
@@ -26,6 +27,7 @@
 #include <semaphore.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -52,6 +54,11 @@ struct ServoSenderOptions
   HttpOptions http{1000, 100};
   // Firmware queue depth feedback for drift relief. Empty: always send nominal cmd_t_ms.
   QueueDepthFn queue_depth;
+  // Called from the sender thread with the firmware queue depth whenever a segment is sent with
+  // cmd_t_ms - 1. Empty: nothing.
+  std::function<void(int depth)> on_shorten;
+  // Minimum interval between consecutive cmdT-1ms relief segments; 0 disables the cooldown.
+  int relief_cooldown_ms = 192;
   // SCHED_FIFO priority (1..99) for the sender thread; 0 leaves the scheduler alone. Needs
   // CAP_SYS_NICE or an rtprio limit; if refused the sender runs normally (realtimeGranted()).
   int rt_priority = 0;
@@ -105,7 +112,7 @@ private:
   void stream();
   void waitForWork();
   void wake();
-  int segmentCmdTMs() const;
+  int segmentCmdTMs();
   bool send(const JointArray & q, int seg_cmd_t_ms);  // false: transport error, the thread must end
 
   ServoSenderOptions options_;
@@ -125,6 +132,8 @@ private:
   // Sender thread only.
   JointArray last_sent_{};
   bool have_last_sent_ = false;
+  std::chrono::steady_clock::time_point last_shorten_{};
+  bool have_last_shorten_ = false;
 };
 
 }  // namespace fr_client_library

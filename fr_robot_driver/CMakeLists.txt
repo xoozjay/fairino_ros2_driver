@@ -13,6 +13,10 @@ find_package(rclcpp_lifecycle REQUIRED)
 find_package(std_srvs REQUIRED)
 
 add_library(fr_robot_hardware_interface SHARED src/fr_robot_hardware_interface.cpp)
+option(FR_LOG_SERVO_RELIEF "Log every ServoJ cmdT-1ms drift relief event" OFF)
+if(FR_LOG_SERVO_RELIEF)
+  target_compile_definitions(fr_robot_hardware_interface PRIVATE FR_LOG_SERVO_RELIEF=1)
+endif()
 target_include_directories(fr_robot_hardware_interface PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>)

@@ -227,6 +227,11 @@ CallbackReturn FrRobotHardwareInterface::on_init(
       }
       return fr_client_library::servoQueueLength(snap.state);
     };
+#ifdef FR_LOG_SERVO_RELIEF
+  sender_options.on_shorten = [this](int depth) {
+      RCLCPP_INFO(get_logger(), "ServoJ cmdT %d ms: firmware queue %d", cmd_t_ms_ - 1, depth);
+    };
+#endif
   // Idle pause (sdk_quirks S18): nothing is sent while the arm stands where it was sent to.
   sender_options.at_rest = [this, snap = StateSnapshot{}](const JointArray & t) mutable {
       receiver_->tryLatest(snap);
@@ -424,8 +429,13 @@ CallbackReturn FrRobotHardwareInterface::on_configure(const rclcpp_lifecycle::St
   }
   configured_ = true;
   setHardwareState(HardwareState::Inactive);
+#ifdef FR_LOG_SERVO_RELIEF
+  RCLCPP_INFO(log, "configured: %s, ServoJ every %d ms (every %d controller cycle(s)), relief log ON (cooldown %d ms)",
+    ip_.c_str(), cmd_t_ms_, ratio_, fr_client_library::ServoSenderOptions{}.relief_cooldown_ms);
+#else
   RCLCPP_INFO(log, "configured: %s, ServoJ every %d ms (every %d controller cycle(s))",
     ip_.c_str(), cmd_t_ms_, ratio_);
+#endif
   return CallbackReturn::SUCCESS;
 }
 

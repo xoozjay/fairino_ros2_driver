@@ -47,6 +47,9 @@ ApiStatus ServoSender::start(const JointArray & initial_deg)
   if (options_.rt_priority < 0 || options_.rt_priority > 99) {
     throw std::invalid_argument("rt_priority must be in [0, 99]");
   }
+  if (options_.relief_cooldown_ms < 0) {
+    throw std::invalid_argument("relief_cooldown_ms must be >= 0");
+  }
   stop();
 
   if (!api_.connect()) {
@@ -66,6 +69,7 @@ ApiStatus ServoSender::start(const JointArray & initial_deg)
   halted_ = false;
   paused_ = false;
   have_last_sent_ = false;
+  have_last_shorten_ = false;
   stop_ = false;
   running_ = true;
   thread_ = std::thread(&ServoSender::run, this);
@@ -125,13 +129,24 @@ void ServoSender::waitForWork()
   }
 }
 
-int ServoSender::segmentCmdTMs() const
+int ServoSender::segmentCmdTMs()
 {
   if (options_.cmd_t_ms <= 1 || !options_.queue_depth) {
     return options_.cmd_t_ms;
   }
   const std::optional<int> depth = options_.queue_depth();
   if (depth && *depth > 0 && *depth <= 255) {
+    const auto now = std::chrono::steady_clock::now();
+    if (options_.relief_cooldown_ms > 0 && have_last_shorten_ &&
+      now - last_shorten_ < std::chrono::milliseconds(options_.relief_cooldown_ms))
+    {
+      return options_.cmd_t_ms;
+    }
+    last_shorten_ = now;
+    have_last_shorten_ = true;
+    if (options_.on_shorten) {
+      options_.on_shorten(*depth);
+    }
     return options_.cmd_t_ms - 1;
   }
   return options_.cmd_t_ms;
@@ -172,6 +187,7 @@ void ServoSender::stream()
       }
       paused_ = false;
       have_last_sent_ = false;
+      have_last_shorten_ = false;
       waitForWork();
       continue;
     }
