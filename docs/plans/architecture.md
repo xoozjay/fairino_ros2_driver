@@ -148,6 +148,8 @@ TCP
 #### 接口解析库对驱动的约定
 
 - 状态：`StateStream`——连接 20004；阻塞地取下一帧（带超时），返回裁剪后的状态结构（只含上文“驱动用到的字段”）；关闭
+- 状态帧的原始布局与裁剪后的状态结构分开定义，由一个解析函数把前者映射到后者。以后需要新的状态时，只改裁剪结构与
+  解析函数；这是状态帧与驱动之间唯一的耦合
 - 指令：`RobotApi`——一条 20003 长连接上的同步调用，每个方法一个函数：`GetSoftwareVersion`、`Get/SetRobotRealtimeStateSamplePeriod`、
   `GetTargetPayload`、`GetTargetPayloadCog`、`GetTCPOffset`、`ServoMoveStart`、`ServoJ(q_deg, cmdT)`、`ServoMoveEnd`、
   `ResetAllError`、`ActGripper`、`MoveGripper`（固定 `block = 1`）。调用超时可设
