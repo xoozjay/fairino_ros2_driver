@@ -242,7 +242,7 @@ stateDiagram-v2
     无会话 --> Offline: cleanup
     无会话 --> Paused: activate（ServoMoveStart）
     Paused --> Streaming: 新点位
-    Streaming --> Paused: 点位不变且回读到位
+    Streaming --> Paused: 100 ms 内没有新点
     Paused --> 夹爪待发: 夹爪目标或激活，队列为 0
     夹爪待发 --> Paused: 确认前点位变化（目标继续等）
     夹爪待发 --> 夹爪: 确认一周期点位不变
@@ -278,7 +278,7 @@ stateDiagram-v2
   夹爪期间收到停用、故障或保护停止：记下，结束回到 Paused 后进 Stopping
 - 点位：`write()` 只在点位与上一条不同时入队。本线程在任何状态下都取走队列里的点；Idle 中来了点即转 Streaming，夹爪状态中来的点丢弃
   （那是夹爪期间点位变化的情形，由 `write()` 按保护停止处理）。点位只在变化时入队，夹爪期间不积压，队列不会满
-- 停发参数关闭时：`write()` 每个发送周期都入队，Streaming 中照发；点位与上一条相同且回读到位，照常进 Paused 并继续发 `ServoJ`；
+- 停发参数关闭时：`write()` 每个发送周期都入队，Streaming 中照发；100 ms 内点位都与上一条相同，照常进 Paused 并继续发 `ServoJ`；
   Paused 仍是夹爪的唯一入口，夹爪状态中来的点丢弃
 - 调用返回控制箱错误码：打日志（方法名与码；同一方法连续返回同一码只打一次），不升级处理，故障以状态帧为准；无应答：不改变状态
 - 执行器请求的截止时刻已过且尚未开始：不执行；已经开始的照常完成，结果丢弃
@@ -346,7 +346,7 @@ jazzy 的 JTC（4.43.1）中 `open_loop_control` 已弃用，改用 `interpolate
 - 取消、超出路径或目标容差时，JTC 保持的是状态接口读到的反馈位置（`set_hold_position()` 取 `state_current_`，与该参数无关；
   `decelerate_on_cancel` 同样从反馈位置起步）。命令因此一步跳回约“速度 × 跟随滞后（约 130 ms）”。驱动照常转发（不检查点位数值）：
   真机 launch 打开了 `enforce_command_limits`，这一步被钳成按 URDF 速度限位的反向运动；没有钳位时控制箱报故障
-- 接受这一行为：慢速时跳回量小；运动中不要取消轨迹，要停下用停用硬件（无故障时发 `STOP`）
+- 接受这一行为：慢速时跳回量小；运动中不要取消轨迹，要停下就停用 JTC：它把命令留在最后一个点，不回跳。只经服务停用硬件不会停用 JTC（ros2_control 4.48.1）
 - `constraints` 保持现有取值：路径容差按跟随滞后放宽，只有真正跟不上时才中止
 
 ### 故障与恢复
@@ -367,7 +367,8 @@ jazzy 的 JTC（4.43.1）中 `open_loop_control` 已弃用，改用 `interpolate
   照常发布关节与 `fault_class`
 - `write()` 返回 `DEACTIVATE` 时，controller_manager 停用占用该硬件命令接口的控制器，即 JTC（参数
   `defaults.deactivate_controllers_on_hardware_self_deactivate`，jazzy 默认 true，`controller_manager.cpp` 3636 行）；旧轨迹不会继续
-- `ERROR`（Unconfigured）后不再调用 `read()`，接口撤下；此时只有 `~/status`
+- `ERROR` 或 cleanup（Unconfigured）后不再调用 `read()`；`joint_state_broadcaster` 仍按原频率发布冻结的关节值与 `fault_class`，
+  以 `~/status` 为准
 
 ### 参数与常量
 
@@ -380,7 +381,7 @@ jazzy 的 JTC（4.43.1）中 `open_loop_control` 已弃用，改用 `interpolate
 | 其他 XML-RPC 调用超时 | 1000 ms | |
 | `STOP` 回执超时 | 1000 ms | |
 | 点位环形队列容量 | 256 | 满即保护停止 |
-| 回读到位阈值 | 0.01° | 各关节 |
+| 停发死区 | 100 ms | Streaming 中这么久没有新点即进 Paused；与 cmdT、推送周期无关 |
 | 机械臂静止阈值 | 0.5°/s | 夹爪激活的前置条件 |
 | cmdT 缩短冷却 | 200 ms | |
 | `MoveGripper` 的 `max_time` | 30000 ms | 也是夹爪运动的超时 |
