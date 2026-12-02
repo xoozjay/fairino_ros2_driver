@@ -1,7 +1,5 @@
 # AGENTS.md
 
-开始任何工作前，若技能列表里有 `kcocoa-project-workflow`，先读它。
-
 ## 项目
 
 面向法奥（Fairino）协作机器人的 ROS 2 包集合，对标 UR 官方 ROS 2 驱动与教程：参数化描述包 `fr_description`、
@@ -13,7 +11,7 @@ ros2_control 驱动 `fr_robot_driver`、自研 C++ 客户端库 `fr_client_libra
 ## 常用命令
 
 - **Check（每次提交前必须通过）：`./scripts/check.sh`** —— 构建本仓库全部包并运行 gtest；
-  从零验证同一工作区用 `rm -rf build install log` 后再跑同一条命令
+  从零验证同一工作区用 `rm -rf build install` 后再跑同一条命令
 - Build：工作区根目录 `colcon build`（默认 symlink-install + ccache + compile_commands，
   见 `/etc/colcon/defaults.yaml`）；单包 `colcon build --packages-up-to fr_robot_driver`
 - Run：`ros2 launch fr_robot_driver fr_control.launch.py`（默认 mock）；
