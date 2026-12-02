@@ -15,7 +15,8 @@
 | `robot_model.hpp` | 控制器型号字符串到 `fr_description` 机型的映射 |
 | `tcp_socket.hpp` | 带超时与可中断 `close()` 的非阻塞 TCP 辅助类 |
 
-测试辅助工具 `FakeController`（20004 / 20003 / 8080 协议级假控制器）位于 `test/` 目录，仅在构建测试时编译，不打入正式库或安装头文件。
+测试辅助工具 `FakeController`（20004 / 20003 / 8080 协议级假控制器）位于 `test/` 目录，不打入正式库；只在测试构建时编译，
+并导出为 `fr_client_library::fr_fake_controller`（头文件 `fake_controller.hpp`），供驱动的测试使用。
 
 ## 工具
 

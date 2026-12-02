@@ -1,27 +1,26 @@
 # 架构
 
-本仓库各包、进程、线程与控制器之间的关系。图用 Mermaid 写成（GitHub 与多数 Markdown 预览直接渲染）。
-图只画结构与数据流，规则的理由在各自的出处：故障处理见 [fault_handling.md](fault_handling.md)，
-固件行为见 [sdk_quirks.md](sdk_quirks.md)（文中 S*/G*/F* 编号），用法见各包 README。
+本仓库各包、进程、线程与控制箱之间的关系。图用 Mermaid 写成（GitHub 与多数 Markdown 预览直接渲染）。
+图只画结构与数据流；故障分级与恢复见 [fault_handling.md](fault_handling.md)，用法见各包 README，设计的取舍见
+[plans/architecture.md](plans/architecture.md)。
 
 ## 1. 系统上下文
 
-一台机械臂对应一套 ros2_control 进程与一台法奥控制器。驱动只经三个 TCP 端口与控制器通信，
-不链接厂商 SDK（`libfairino`）。
+一台机械臂对应一套 ros2_control 进程与一台法奥控制箱。驱动只经三个 TCP 端口与控制箱通信，不链接厂商 SDK（`libfairino`）。
 
 ```mermaid
 flowchart LR
     subgraph upper["上层"]
         moveit["move_group<br/>fr_moveit_config"]
         app["应用 / 脚本<br/>action 客户端"]
-        op(["操作者<br/>reset_error、gripper/activate、<br/>ros2 control CLI、急停按钮"])
+        op(["操作者<br/>ros2 control CLI、gripper/activate、<br/>急停按钮"])
     end
 
     subgraph host["主机：每台机械臂一个 ros2_control_node（命名空间 &lt;ns&gt;）"]
         cm["controller_manager<br/>JSB、JTC"]
-        plugin["FrRobotHardwareInterface<br/>fr_robot_driver 插件"]
-        hwnode["节点 &lt;tf_prefix&gt;fr_robot_hw<br/>~/status、服务、夹爪 action"]
-        lib["fr_client_library<br/>纯 C++17，运行时不依赖 ROS"]
+        plugin["FrRobotHardwareInterface<br/>fr_robot_driver 插件与三个网络线程"]
+        hwnode["节点 &lt;tf_prefix&gt;fr_robot_hw<br/>~/status、夹爪服务与 action"]
+        lib["fr_client_library<br/>协议解析与封装，无线程，不依赖 ROS"]
         cm <-->|"命令 / 状态接口"| plugin
         plugin --- hwnode
         plugin --> lib
@@ -29,43 +28,43 @@ flowchart LR
 
     subgraph box["法奥控制箱（软件版本 3.8.4）"]
         p20003["TCP 20003<br/>XML-RPC"]
-        p20004["TCP 20004<br/>状态帧，8 ms"]
-        p8080["TCP 8080<br/>即时指令，单客户端"]
+        p20004["TCP 20004<br/>状态帧"]
+        p8080["TCP 8080<br/>即时指令"]
         fw["固件运动队列<br/>最多 255 段，1 kHz 插补"]
         p20003 --> fw
         p8080 -->|STOP 清空| fw
     end
 
     arm["FR 机械臂"]
-    grip["PGI-140 夹爪<br/>挂在控制器上"]
+    grip["PGI-140 夹爪<br/>挂在控制箱上"]
 
-    moveit -->|"FollowJointTrajectory<br/>（mock：ParallelGripperCommand）"| cm
+    moveit -->|FollowJointTrajectory| cm
     moveit -->|ParallelGripperCommand| hwnode
     app --> cm
     app --> hwnode
     op --> hwnode
     op --> cm
-    lib -->|"ServoJ、MoveGripper、<br/>配置与查询"| p20003
+    lib -->|"ServoJ、MoveGripper、<br/>ResetAllError、查询"| p20003
     p20004 -->|状态帧| lib
-    lib -->|"STOP（仅无故障停用时）"| p8080
+    lib -->|"STOP（无故障停用时）"| p8080
     fw --> arm
-    fw -->|"MoveGripper，与 ServoJ 轮流执行（G8、G9）"| grip
-    op -.->|"急停：控制箱断电（F4）"| box
+    fw -->|"MoveGripper，与 ServoJ 轮流执行"| grip
+    op -.->|"急停：控制箱断电"| box
 ```
 
-| 端口 | 方向 | 内容 | 主机侧连接 |
+| 端口 | 方向 | 内容 | 主机侧 |
 |---|---|---|---|
-| 20003 | 请求 / 应答 | XML-RPC over HTTP/1.1 长连接 | 三条互不阻塞：`RobotApi`（配置、服务）、`ServoSender`（ServoJ 流）、`GripperSender`（MoveGripper） |
-| 20004 | 控制器推送 | 状态帧（`RobotState384`，960 字节） | `StateReceiver`；控制器只服务一个客户端 |
-| 8080 | 请求 / 回执 | 即时指令，驱动只用 STOP | `InstantCommandChannel`；控制器只服务一个客户端 |
+| 20003 | 请求 / 应答 | XML-RPC over HTTP/1.1 长连接（满 30 个请求或空闲 13 s 后换连接，不隐式重发） | `RobotApi`，只由普通指令线程使用 |
+| 20004 | 控制箱推送 | 状态帧（3.7.6 起只追加字段，888–2075 B），按前缀取驱动用到的字段 | `StateStream`，状态帧线程；控制箱只服务一个客户端 |
+| 8080 | 请求 / 回执 | 即时指令，驱动只用 STOP | `InstantChannel`，即时指令线程；控制箱只服务一个客户端 |
 
 ## 2. 包与依赖
 
 ```mermaid
 flowchart BT
     subgraph repo["本仓库 src/fairino_ros2_driver"]
-        lib["fr_client_library<br/>协议客户端库 + 工具 fr_probe"]
-        desc["fr_description<br/>参数化 URDF 宏，10 个型号"]
+        lib["fr_client_library<br/>协议解析库 + 工具 fr_probe<br/>测试用假控制器 fr_fake_controller"]
+        desc["fr_description<br/>参数化 URDF 宏，13 个型号"]
         grip["gripper_dahuan_pgi140<br/>夹爪 URDF 宏"]
         drv["fr_robot_driver<br/>硬件插件、URDF ros2_control 宏、launch、控制器配置"]
         mv["fr_moveit_config<br/>SRDF、OMPL + Pilz、move_group launch"]
@@ -74,10 +73,12 @@ flowchart BT
     subgraph ext["外部（ROS 2 Jazzy）"]
         rc["ros2_control 4.48.1<br/>hardware_interface、controller_manager"]
         ctl["joint_state_broadcaster<br/>joint_trajectory_controller<br/>parallel_gripper_controller（mock）"]
-        rcl["rclcpp、rclcpp_action<br/>control_msgs、diagnostic_msgs、std_srvs"]
+        rcl["rclcpp、rclcpp_action、kdl_parser<br/>control_msgs、diagnostic_msgs、std_srvs"]
         mi["MoveIt 2<br/>pilz_industrial_motion_planner"]
+        net["xmlrpc-c、libcurl"]
     end
 
+    lib --> net
     drv -->|链接| lib
     drv -->|xacro 引用| desc
     drv -.->|运行时| grip
@@ -90,14 +91,16 @@ flowchart BT
     mv --> mi
 ```
 
-- `fr_client_library` 只依赖 C++17 与 POSIX；ament_cmake 只负责构建、安装与测试。
-- `fr_robot_driver/urdf/fr_controlled.urdf.xacro` 把 `fr_description` 的机械臂宏、可选的夹爪宏与
-  `fr_ros2_control.xacro` 拼成 controller_manager 读取的一份 URDF；mock 与真机只差 `<hardware>` 一节。
+- `fr_client_library` 只做协议：状态帧解析（原始布局与裁剪后的 `RobotState` 分开定义，由一个解析函数映射）、XML-RPC
+  方法封装、8080 文本帧、型号与版本映射。不持有线程，所有调用可能阻塞，由调用方放在合适的线程里
+- 假控制器 `fr_fake_controller`（模拟 20004、20003、8080）只在测试构建时编译并导出，供库与驱动的测试共用
+- `fr_robot_driver/urdf/fr_controlled.urdf.xacro` 把 `fr_description` 的机械臂宏、可选的夹爪宏与 `fr_ros2_control.xacro`
+  拼成 controller_manager 读取的一份 URDF；mock 与真机只差 `<hardware>` 一节。法兰核对用 KDL 从这份 URDF 建
+  `<p>base_link` → `<p>flange` 的链
 
 ## 3. ROS 图（单台机械臂，真机分支）
 
-`<ns>` 为 launch 的 `namespace`，`<p>` 为 `tf_prefix`。多机时每台机械臂各有一份下图，靠命名空间与
-`tf_prefix` 隔离（第 10 节）。
+`<ns>` 为 launch 的 `namespace`，`<p>` 为 `tf_prefix`。多机时每台机械臂各有一份下图（第 9 节）。
 
 ```mermaid
 flowchart LR
@@ -105,7 +108,7 @@ flowchart LR
         direction TB
         subgraph rt["实时控制循环，1000 / cmd_t_ms Hz"]
             jsb["joint_state_broadcaster"]
-            jtc["joint_trajectory_controller<br/>speed_scaling 接口"]
+            jtc["joint_trajectory_controller<br/>speed_scaling、interpolate_from_desired_state"]
             hw[["FrRobotHardwareInterface<br/>组件 &lt;p&gt;fr_robot"]]
         end
         node["节点 /&lt;ns&gt;/&lt;p&gt;fr_robot_hw<br/>挂在 controller_manager 的执行器上"]
@@ -126,309 +129,134 @@ flowchart LR
     mg -->|"action /&lt;ns&gt;/gripper_controller/gripper_cmd"| node
 
     node -->|"~/status<br/>DiagnosticStatus，transient_local"| obs(["rqt_runtime_monitor<br/>上层监控"])
-    opr(["操作者"]) -->|"~/reset_error<br/>~/gripper/activate（Trigger）"| node
+    opr(["操作者"]) -->|"~/gripper/activate（Trigger）"| node
 ```
 
-| 接口 | 真机 | mock（`mock_components/GenericSystem`） |
+接口的取值与语义见 [fr_robot_driver/README.md](../fr_robot_driver/README.md)“接口”一节。
+
+## 4. 驱动内部：线程
+
+```mermaid
+flowchart LR
+    rt["实时线程<br/>read / write"]
+    ex["执行器线程<br/>生命周期、服务、action、~/status"]
+    st["状态帧线程<br/>StateReceiver"]
+    cmd["普通指令线程<br/>CommandWorker 状态机"]
+    ins["即时指令线程<br/>InstantWorker"]
+    box["控制箱"]
+    tb[("三缓 ×3")]
+    ring[("点位环形队列")]
+    req[("请求队列")]
+    slot[("夹爪目标槽")]
+    box -->|20004| st --> tb
+    tb --> rt
+    tb --> cmd
+    tb --> ex
+    rt --> ring --> cmd
+    ex --> req --> cmd
+    ex <--> slot <--> cmd
+    cmd -->|20003| box
+    cmd --> ins
+    ins -->|8080| box
+```
+
+| 线程 | 做什么 | 会阻塞吗 |
 |---|---|---|
-| 6 个关节：命令 `position`，状态 `position`、`velocity` | 插件 | 回环 |
-| `<p>fr_status/fault_class` | 0 正常 / 1 机器人故障 / 2 急停 / 3 通信 | 恒 0（`mock_gpio_commands:=true` 时可写） |
-| `<p>speed_scaling/speed_scaling_factor` | 1.0；夹爪忙时 0.0 | 恒 1.0（同上） |
-| `<p>left_finger_joint`（`gripper:=pgi140`） | 只有状态接口 | 另有 `position`、`max_effort` 命令接口 |
-| 夹爪 action `gripper_controller/gripper_cmd` | 插件节点提供 | `parallel_gripper_action_controller` 提供 |
-| `~/status`、`~/reset_error`、`~/gripper/activate` | 插件节点提供 | 无 |
+| 实时线程（controller_manager） | `read()`：取本线程那份三缓的快照、更新接口；`write()`：把变化的点位放进环形队列 | 不会：无锁、不分配内存、不做网络 |
+| 执行器线程（多线程执行器） | 生命周期回调；夹爪服务、action、`~/status` 定时器（各在独立的回调组）。网络请求交给普通指令线程，带截止时刻等结果 | 只在非实时回调里等 |
+| 状态帧线程 | 从 `on_init` 起连着 20004；解析成裁剪后的状态，写三个读者各自的三缓；超时写入“链路断开”快照并给断开计数加一；断开后每 2 s 重连 | 只在 socket 上等 |
+| 普通指令线程 | 状态机（第 5 节）；全部 XML-RPC 从这里发 | 每次调用等应答 |
+| 即时指令线程 | 应普通指令线程的要求发 STOP、等回执 | 等回执 |
 
-## 4. 插件内部结构
+- 三个网络线程在 `on_init` 创建、析构时结束，生命周期内不新建线程
+- `on_deactivate`、`on_error` 可能在实时线程上同步调用，只置标志、唤醒普通指令线程（信号量）
+- 普通指令线程由 `write()`（新点位）、请求入队、状态帧线程（每帧）唤醒；Streaming 中最晚在停发死区结束时醒来
+- ros2_control 保证生命周期回调与 `read()`/`write()` 不并发（组件锁，抢不到就跳过本周期）
+- 执行器那份三缓可能被多个回调并发读，读时加锁
 
-插件 `FrRobotHardwareInterface` 负责生命周期、线程与 I/O；规则判断放在不做 I/O、不读时钟的纯逻辑类里，
-可脱离 ROS 和网络单独测试。
-
-```mermaid
-flowchart LR
-    subgraph plugin["FrRobotHardwareInterface"]
-        direction TB
-        lc["生命周期回调<br/>on_init … on_cleanup"]
-        svc["服务与 action 回调<br/>reset_error、gripper/activate、<br/>gripper_cmd、20 ms 目标定时器"]
-        rw["read() / write()<br/>实时线程"]
-        diag["publishDiagnostics()<br/>100 ms 定时器"]
-        cln["清理线程<br/>startCleanup / monitorLink"]
-    end
-
-    subgraph pure["纯逻辑：无 I/O、不读时钟"]
-        direction TB
-        pre["preconditions.hpp<br/>checkVersion、checkModel、checkFlange、<br/>checkActivatable、refuseGripperActivation、decideReset"]
-        kin["Kinematics<br/>FK，核对 flange_cur_pos"]
-        goals["GripperGoals<br/>接受、抢占、取消、作废、结果映射"]
-        gate["ArmGate<br/>抽取周期、步长检查、夹爪忙时保持"]
-        motion["GripperMotion<br/>夹爪完成判定与开度推断"]
-        status["status_report.hpp<br/>effectiveFault、StatusTracker"]
-        pre --> kin
-    end
-
-    subgraph libc["fr_client_library 对象：on_init 创建，生命周期内不替换"]
-        direction TB
-        api["RobotApi api_<br/>api_mutex_ 保护"]
-        inst["InstantCommandChannel"]
-        recv["StateReceiver"]
-        send["ServoSender"]
-        gs["GripperSender（有夹爪时）"]
-    end
-
-    lc --> pre
-    svc --> pre
-    svc --> goals
-    rw --> goals
-    rw --> gate
-    rw --> motion
-    rw --> status
-    diag --> status
-
-    lc ==>|"连接、启动、停止"| libc
-    svc -->|"ResetAllError、ActGripper"| api
-    rw -->|"tryLatest()"| recv
-    rw -->|"enqueue()、halt()"| send
-    rw -->|"post()、discard()"| gs
-    diag -->|"latest()"| recv
-    cln -->|STOP| inst
-    cln -->|"stop()：ServoMoveEnd"| send
-    cln -->|"每 2 s 重连 20004"| recv
-```
-
-### fr_client_library 分层
-
-```mermaid
-flowchart BT
-    sock["TcpSocket<br/>非阻塞，所有操作带超时"]
-    http["HttpConnection<br/>HTTP/1.1 长连接，按 Connection: close 与空闲轮换"]
-    codec["xmlrpc_codec<br/>XmlRpcValue 编解码，格式同 SDK"]
-    parser["FrameParser<br/>搜 0x5A5A、按 data_len 收帧、校验和、重同步"]
-    state["RobotState384<br/>960 字节，static_assert 锁定偏移"]
-    ver["software_version<br/>白名单 3.8.3 / 3.8.4，版本 → 帧长"]
-    subgraph know["协议知识：插件的纯逻辑与 fr_probe 使用"]
-        fault["fault_state<br/>FaultClass、classifyState"]
-        model["robot_model<br/>型号字符串 → fr_description 机型"]
-    end
-    spsc["SpscQueue<br/>有界无锁，单生产者单消费者"]
-
-    api["RobotApi<br/>类型化 XML-RPC 调用"]
-    recv["StateReceiver<br/>接收线程，保留最新一帧"]
-    send["ServoSender<br/>发送线程：信号量唤醒直发、超阈值减 1 ms、空闲停发"]
-    gs["GripperSender<br/>发送线程：只保留最新一条"]
-    inst["InstantCommandChannel<br/>STOP，同步等回执"]
-
-    http --> sock
-    api --> http
-    api --> codec
-    recv --> sock
-    recv --> parser
-    parser --> state
-    parser --> ver
-    fault --> state
-    send --> api
-    send --> spsc
-    gs --> api
-    inst --> sock
-    api --> ver
-```
-
-## 5. 线程模型
-
-```mermaid
-flowchart LR
-    subgraph T1["实时控制线程（controller_manager）"]
-        read["read()"]
-        upd["控制器 update()"]
-        write["write()"]
-        cb["on_deactivate / on_error<br/>在 read()/write() 内同步调用"]
-        read --> upd --> write
-    end
-
-    subgraph T2["执行器线程（MultiThreadedExecutor）"]
-        lcy["on_configure / on_activate / on_cleanup<br/>（经 controller_manager 服务）"]
-        srv["~/reset_error"]
-        act["~/gripper/activate<br/>独立回调组，最多等 3 s"]
-        goal["gripper_cmd 回调<br/>20 ms 目标定时器"]
-        stat["100 ms 状态定时器 → ~/status"]
-    end
-
-    subgraph T3["StateReceiver 线程"]
-        rx["TCP 20004 → FrameParser"]
-    end
-    subgraph T4["ServoSender 线程（可选 SCHED_FIFO）"]
-        tx["直发 ServoJ（20003）<br/>固件队列不空时单条 cmdT-1ms"]
-    end
-    subgraph T5["GripperSender 线程"]
-        gx["MoveGripper（20003）"]
-    end
-    subgraph T6["清理线程（短命）"]
-        cx["STOP（8080）→ ServoMoveEnd<br/>出错后：关闭连接，每 2 s 重连 20004"]
-    end
-
-    newest[("最新帧<br/>newest_mutex_")]
-    q[("SpscQueue + sem_t<br/>64 条，无锁唤醒")]
-    slot[("待发夹爪命令<br/>一个槽，mutex + cv")]
-    atom[("原子量<br/>fault_class_、gripper_busy_、<br/>gripper_epoch_、gripper_finished_")]
-    gm[("gripper_goal_mutex_<br/>实时线程只 try_lock")]
-
-    rx -->|写| newest
-    newest -->|"tryLatest()，不等待"| read
-    newest -->|"tryLatest()：队列深度、是否到位"| tx
-    newest -->|"latest()"| stat
-    newest -->|"latest()"| act
-    write -->|"enqueue()"| q --> tx
-    write -->|"post()"| slot --> gx
-    read <--> atom
-    write <--> atom
-    goal <--> atom
-    write -.->|try_lock| gm
-    goal --> gm
-    cb -->|启动| T6
-```
-
-- `read()`/`write()` 从不阻塞在网络或锁上：状态用 `tryLatest()`（接收线程正在写入的那一刻沿用上一帧），
-  伺服命令进无锁队列，夹爪命令进一个非阻塞的槽，目标表只 `try_lock`。
-- `on_deactivate`/`on_error` 跑在实时线程上，只置标志、`halt()`；STOP、`ServoMoveEnd`、关闭连接交给清理线程，
-  下一次 configure/activate 先等它结束。
-- 三条 20003 连接各属一个线程，ServoJ 流不会被服务或夹爪调用阻塞。
-
-## 6. 一个控制周期与伺服链路
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant JTC as joint_trajectory_controller
-    participant HW as 插件 read()/write()
-    participant Gate as ArmGate
-    participant Q as SpscQueue
-    participant SS as ServoSender 线程
-    participant FW as 控制器固件
-    participant SR as StateReceiver 线程
-
-    Note over HW,SR: 实时线程每周期：read → update → write
-    SR->>HW: 最新状态帧（tryLatest）
-    HW->>HW: 判 COMM（帧过期 / 断线 / 发送线程死）<br/>effectiveFault → fault_class
-    HW->>JTC: 关节位置与速度、speed_scaling
-    JTC->>HW: 位置命令（rad）
-    HW->>Gate: sendCycle()? decide(命令 deg, 夹爪忙)
-    alt 步长超限
-        Gate-->>HW: Refuse
-        HW->>SS: halt()
-        Note over HW: ProtectiveStop::StepLimit<br/>返回 DEACTIVATE → INACTIVE
-    else 放行
-        Gate-->>HW: Send(target)
-        HW->>Q: enqueue(target) + sem_post
-    end
-    loop 唤醒即发（无等待）
-        Q->>SS: pop 命令（不攒点、不重采样）
-        SS->>SS: mc_queue_len > 0?<br/>是则单条 cmdT 减 1 ms
-        SS->>FW: ServoJ(q, seg_cmdT)（20003）
-    end
-    FW->>FW: 1 kHz 插补执行
-    FW-->>SR: 状态帧（20004，8 ms）<br/>jt_cur_pos、mc_queue_len、故障位
-```
-
-- 去掉了主机侧 `kLead` 攒点与 `prefill` 预填缓冲，命令经 `SpscQueue` 立即唤醒发送线程直发。
-- 控制周期快于 cmdT 时按整数倍抽取（`ratio = update_rate × cmd_t_ms / 1000`）。
-- 停发 ServoJ 不会让机械臂立即停下，固件会走完队列里的段；无故障的主动停用先发 STOP（8080）清空队列。
-
-### ServoSender 的状态
+## 5. 普通指令线程的状态机
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Stopped
-    Stopped --> Streaming: start(actual)<br/>连接、ServoMoveStart
-    Streaming --> Streaming: 唤醒即按序直发<br/>固件队列不空时单条 cmdT - 1 ms
-    Streaming --> Paused: 要发的点与上一段相同<br/>且状态帧显示已到位（S18）
-    Paused --> Streaming: 收到不同的命令（无预填直发）
-    Streaming --> Halted: halt()（故障）
-    Paused --> Halted: halt()
-    Halted --> Halted: 丢弃主机队列
-    Halted --> Stopped: stop()：ServoMoveEnd
-    Streaming --> Dead: 传输错误（不重试）
-    Dead --> Stopped: stop()
-    Stopped --> [*]
+    [*] --> Offline
+    Offline --> 无会话: configure（连 20003、8080）
+    无会话 --> Offline: cleanup
+    无会话 --> Paused: activate（ServoMoveStart）
+    Paused --> Streaming: 新点位
+    Streaming --> Paused: 100 ms 内没有新点
+    Paused --> 夹爪待发: 夹爪目标或激活，队列为 0
+    夹爪待发 --> Paused: 确认前点位变化（目标继续等）
+    夹爪待发 --> 夹爪: 确认一周期点位不变
+    无会话 --> 夹爪: 夹爪激活
+    夹爪 --> Paused: 结束（从 Paused 进入）
+    夹爪 --> 无会话: 结束（从无会话进入）
+    Streaming --> Stopping: 停用、故障或保护停止
+    Paused --> Stopping: 停用、故障或保护停止
+    Stopping --> 无会话: 收尾完成
+    note right of Paused
+        Idle = 无会话 或 Paused：
+        控制箱运动队列为空，本线程不发运动指令
+    end note
+    note left of Offline
+        链路断开：任一状态 → Offline，
+        不做网络调用，关闭 20003、8080
+    end note
 ```
 
-`Paused` 时控制器队列排空，`MoveGripper` 才会被执行（G8）；从 `Paused` 恢复时收到第一个新目标直接发出，不再预填。
-`Dead` 由下一次 `read()` 以 `CommReason::ServoFailed` 报为通信故障。
+| 状态 | 做什么 |
+|---|---|
+| Offline | 无连接 |
+| 无会话 | 不发运动指令；受理查询、夹爪激活、activate（含复位）、cleanup |
+| Paused | 有伺服会话，不发 `ServoJ`；受理夹爪目标与激活 |
+| Streaming | 点位一到就发 `ServoJ`；状态帧的固件队列长度 > 0 时本段 cmdT − 1 ms（不小于 1 ms），之后 200 ms 内不再缩短 |
+| 夹爪待发 | 置“夹爪忙”，`read()` 输出 `speed_scaling = 0`；等 `write()` 确认同一周期点位没变 |
+| 夹爪 | 发一次 `MoveGripper` 或 `ActGripper`，按状态帧判定结束；不可中断 |
+| Stopping | 依次：清空点位队列与未开始的请求；从 Streaming 进入且无故障时发 STOP 并等回执；`ServoMoveEnd` |
 
-## 7. read() / write() 决策
+伺服与夹爪之间没有直接转移，都经 Idle。夹爪期间收到停用、故障或保护停止，记下，夹爪结束回到 Paused 后再进 Stopping。
+普通指令线程自己因故障结束伺服会话时，`write()` 看到标志并返回 `DEACTIVATE`。
+
+## 6. 一个控制周期
 
 ```mermaid
 flowchart TD
-    R0([read]) --> R1{"tryLatest 拿到新帧?"}
-    R1 -->|否，沿用上一帧| R2
-    R1 -->|是| R2{"帧过期 / 20004 断开 /<br/>ServoSender 已死?"}
-    R2 -->|是| RC["fault_class = 3 COMM<br/>return ERROR → on_error → UNCONFIGURED"]
-    R2 -->|否| R3["effectiveFault(帧, 保护停止)<br/>发布关节、fault_class"]
-    R3 --> R4["有夹爪：GripperMotion.frame()<br/>开度、完成判定 → gripper_finished_"]
-    R4 --> R5["speed_scaling = 夹爪忙 ? 0 : 1"]
-    R5 --> R6{"ACTIVE 且有故障?"}
-    R6 -->|是| R7["sender.halt()"] --> ROK([return OK])
-    R6 -->|否| ROK
+    R0([read]) --> R1{"快照为链路断开，<br/>或断开计数变了?"}
+    R1 -->|是| RC["fault_class = 3<br/>return ERROR → on_error → Unconfigured"]
+    R1 -->|否| R2["按故障字段分级，发布关节、fault_class、<br/>speed_scaling（夹爪忙时 0）、夹爪开度"]
+    R2 --> R3{"有故障?"}
+    R3 -->|是| R4["唤醒普通指令线程停发"] --> ROK([return OK])
+    R3 -->|否| ROK
 
-    W0([write]) --> W1{"ACTIVE?"}
-    W1 -->|否| WOK([return OK])
-    W1 -->|是| W2{"fault_class ≠ 0?"}
-    W2 -->|是| WD["halt()、丢弃夹爪命令<br/>return DEACTIVATE → INACTIVE"]
-    W2 -->|否| W3["读 6 个位置命令（rad → deg）<br/>writeGripper：条件满足则 post(MoveGripper)"]
-    W3 --> W4{"本周期是伺服段?<br/>（ratio 抽取）"}
+    W0([write，仅 Active]) --> W1{"有故障、保护停止，<br/>或会话已因故障结束?"}
+    W1 -->|是| WD["return DEACTIVATE → Inactive<br/>controller_manager 停用 JTC"]
+    W1 -->|否| W2{"夹爪待发 / 夹爪?"}
+    W2 -->|"待发：点位变了"| W3["撤销夹爪待发"] --> W4
+    W2 -->|"待发：点位没变且本周期已输出 0"| WC["确认"] --> WOK([return OK])
+    W2 -->|"夹爪：点位变了"| WS["保护停止，return DEACTIVATE"]
+    W2 -->|"夹爪：点位没变"| WOK
+    W2 -->|否| W4{"本周期是发送周期?<br/>（按 cmdT 整数倍抽取）"}
     W4 -->|否| WOK
-    W4 -->|是| W5{"ArmGate.decide"}
-    W5 -->|"Refuse：步长超限或非有限值"| WS["ProtectiveStop::StepLimit<br/>fault_class = 1，halt()<br/>return DEACTIVATE"]
-    W5 -->|"Send（夹爪忙时为上一段）"| W6{"enqueue 成功?"}
-    W6 -->|否| WC["fault_class = 3 COMM<br/>return ERROR"]
-    W6 -->|是| W7["gate.sent(target)"] --> WOK
+    W4 -->|是| W5{"点位变了?"}
+    W5 -->|否| WOK
+    W5 -->|是| W6{"入环形队列成功?"}
+    W6 -->|是| WOK
+    W6 -->|"否：普通指令线程跟不上"| WS
 ```
 
-故障分级、生命周期状态机与恢复流程见 [fault_handling.md](fault_handling.md) 第二至五节。
+`write()` 不检查点位数值；上游（JTC、`enforce_command_limits`）负责数值正确。
 
-### 生命周期回调做什么
+## 7. 生命周期回调
 
-| 回调 | 线程 | 连接与线程 | 检查（`preconditions.hpp`） |
-|---|---|---|---|
-| `on_init` | 主线程 | 创建全部客户端对象（不连接）与节点 `<p>fr_robot_hw`（服务、action、定时器） | URDF 接口与限位、参数范围、`update_rate × cmd_t_ms` 整除 |
-| `on_configure` | 执行器 / 启动 | 连 20003 → 设并回读状态周期 → 启动 `StateReceiver` 等首帧 → 读负载与工具（只读）→ 连 8080 → 启动 `GripperSender` | 版本白名单、型号一致、法兰 FK 核对 |
-| `on_activate` | 执行器 / launch 显式激活 | 命令置为实际位置，`ServoSender::start(actual)`，新建 `ArmGate` | 帧新鲜、无故障、已使能、法兰 FK 再核对 |
-| `on_deactivate` | 实时线程 | `halt()`；清理线程：无故障时 STOP，再 `ServoMoveEnd` | — |
-| `on_error` | 实时线程 | `halt()`；清理线程：`ServoMoveEnd`，关闭全部连接，之后每 2 s 只读重连 20004 | — |
-| `on_cleanup` / `on_shutdown` | 执行器 | 结束清理线程，关闭全部连接 | — |
+| 回调 | 线程 | 做什么 |
+|---|---|---|
+| `on_init` | 主线程 | 读 `<hardware>` 参数、核对 URDF 接口、建 KDL 链；创建并启动三个网络线程（20004 从此一直连着）；建插件节点 |
+| `on_configure` | 执行器 | 普通指令线程：连 20003 → `GetSoftwareVersion`（白名单、型号）→ 读推送周期，设链路断开超时 max(3 × 周期, 100 ms) → 等新鲜帧 → 法兰核对 → 读负载与 TCP 记日志 → 连 8080 |
+| `on_activate` | 执行器 | 无新鲜帧、急停、普通指令线程 3 s 内未回到无会话 → 拒绝；`ResetAllError`，等故障清除（最多 1 s）；法兰核对；命令接口与“上一条点位”设为实际位置；`ServoMoveStart` → Paused。第 2 步之后失败则请求停用 |
+| `on_deactivate` | 实时或执行器 | 置停用标志 → Stopping |
+| `on_error` | 实时 | 置标志；返回 SUCCESS → Unconfigured |
+| `on_cleanup`、`on_shutdown` | 执行器 | 置 cleanup 标志，普通指令线程回到 Idle 时关闭 20003、8080 → Offline |
 
-## 8. 夹爪 action（真机）
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as action 客户端
-    participant EX as 执行器线程<br/>action 回调、20 ms 定时器
-    participant G as GripperGoals
-    participant RT as 实时线程 read()/write()
-    participant GS as GripperSender 线程
-    participant FW as 控制器
-
-    C->>EX: goal（position m、effort N）
-    EX->>EX: 硬件 ACTIVE 且夹爪可用? 否则 REJECT
-    EX->>G: accept → 旧目标 ABORTED（抢占）
-    loop 每个控制周期
-        RT->>G: maySend(epoch、可用、不忙、<br/>伺服流已停发且固件队列空、机械臂不动)
-    end
-    RT->>GS: post(MoveGripper %)（不阻塞）
-    RT->>RT: gripper_busy = Moving<br/>speed_scaling = 0，JTC 轨迹时间停住
-    GS->>FW: MoveGripper（独立 20003 连接，block = 1）
-    FW-->>RT: 状态帧 gripper_motiondone、gripper_position
-    RT->>RT: GripperMotion：标志位与开度 300 ms 不变 → 结果<br/>写 gripper_finished_，gripper_busy = Idle
-    EX->>G: outcome(gripper_finished_)
-    alt 1 到位 / 2 夹住
-        EX-->>C: SUCCEEDED（stalled = 2）
-    else 3 失去物体 / 超时 / 作废
-        EX-->>C: ABORTED
-    end
-```
-
-`gripper_epoch_` 在硬件激活或停用、出错、夹爪变为不可用、夹爪激活时递增，在此之前接受的目标一律作废、不再执行。
-夹爪运动期间机械臂命令保持上一段（G9），夹爪完成后才放行。
-
-## 9. 启动顺序（真机分支）
+## 8. 启动顺序（真机分支）
 
 ```mermaid
 sequenceDiagram
@@ -437,20 +265,22 @@ sequenceDiagram
     participant CM as ros2_control_node
     participant P as 插件
     participant SP as spawner
+    participant O as 操作者
 
     L->>L: xacro → URDF；替换 controllers.yaml 的 __PREFIX__ / __NS__
-    L->>CM: 启动（update_rate = 1000 / cmd_t_ms，<br/>enforce_command_limits，组件初始状态 inactive）
-    CM->>P: on_init → on_configure
-    L->>SP: joint_state_broadcaster
-    L->>CM: ros2 control set_hardware_component_state #lt;p#gt;fr_robot active
-    CM->>P: on_activate（前置条件不满足只报错，进程与 reset_error 仍在线）
-    L->>SP: 激活命令退出后：joint_trajectory_controller
+    L->>CM: 启动（update_rate = 1000 / cmd_t_ms，enforce_command_limits，<br/>组件初始状态 inactive）
+    CM->>P: on_init（20004 开始连接）→ on_configure
+    Note over CM,P: configure 失败：controller_manager 退出（快速失败）
+    L->>SP: joint_state_broadcaster（激活）
+    L->>SP: joint_trajectory_controller（--inactive）
+    O->>CM: set_hardware_component_state fr_robot active
+    CM->>P: on_activate（复位、法兰核对、ServoMoveStart）
+    O->>CM: set_controller_state joint_trajectory_controller active
 ```
 
-mock 分支没有显式激活这一步，同时拉起 JTC（有夹爪时加 `gripper_controller`）。让硬件先停在 `inactive` 的原因见
-`fr_robot_driver/README.md`"启动顺序"。
+mock 分支不需要激活这一步，所有控制器直接激活（有夹爪时加 `gripper_controller`）。
 
-## 10. 多机单元
+## 9. 多机单元
 
 ```mermaid
 flowchart TB
@@ -467,8 +297,8 @@ flowchart TB
         rviz["RViz（dual_cell.rviz）"]
     end
     tf[("/tf：world → alice_base_link、bob_base_link")]
-    ca["控制器 alice_ip"]
-    cb["控制器 bob_ip"]
+    ca["控制箱 alice_ip"]
+    cb["控制箱 bob_ip"]
 
     a_cm <--> ca
     b_cm <--> cb
@@ -479,4 +309,4 @@ flowchart TB
 ```
 
 每台机械臂由 `fr_control.launch.py` include 一次：话题、服务、action 靠命名空间隔离，TF 帧与关节名靠 `tf_prefix`
-隔离，各自一个 controller_manager 与插件实例，连各自的控制器。ros2_control 不做碰撞检查，双臂之间的安全靠规划层。
+隔离，各自一个 controller_manager 与插件实例，连各自的控制箱。ros2_control 不做碰撞检查，双臂之间的安全靠规划层。
