@@ -27,9 +27,6 @@ ros2_control 驱动 `fr_robot_driver`、自研 C++ 客户端库 `fr_client_libra
 - `references/fairino_vendor/` 只读，`src/` 不得引用；改描述参数改 `fr_description/config/*.yaml`
 - 版本一律以 3.8.4 为准（兼容下限 3.7.6），不借用更新版本的 API 与行为；版本以 `GetSoftwareVersion` 的
   `webVersion` 为准。锁定表与 `references/` 恢复命令见 [docs/sdk_quirks.md](docs/sdk_quirks.md) §一
-- 写硬件插件前读 [docs/sdk_quirks.md](docs/sdk_quirks.md) 与 [docs/fault_handling.md](docs/fault_handling.md)：
-  `read()`/`write()` 内不调 SDK；`on_deactivate`/`on_error` 在实时线程内同步调用，不做网络操作（交给清理线程）；
-  故障期间停发运动指令，绝不自动复位
 - 指令的通道、方法、参数与帧内容按 SDK 3.8.4 原样实现（传输层健壮性改进除外）
 - 只引用公开资料（官方文档、SDK 源码）与仿真器/真机黑盒实测；非公开资料的内容、路径或出处不得写入文件或提交信息
 - 外部系统（控制器、SDK、夹爪）的行为写进 `docs/sdk_quirks.md`，每条带来源标记
