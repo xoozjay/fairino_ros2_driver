@@ -37,6 +37,7 @@ controller_manager:
       - position
       - velocity
     allow_partial_joints_goal: false
+    interpolate_from_desired_state: true
     # 0 while the gripper is busy (real hardware; the mock keeps 1): the trajectory's time stands
     # still, so it waits instead of running ahead of an arm that cannot move (sdk_quirks G9)
     speed_scaling:

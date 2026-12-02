@@ -72,7 +72,6 @@
       namespace="$(arg namespace)"
       allow_unverified_version="$(arg allow_unverified_version)"
       model="$(arg model)"
-      kinematics_parameters_file="$(find fr_description)/config/$(arg model)/default_kinematics.yaml"
       allow_unknown_model="$(arg allow_unknown_model)"
       fk_check="$(arg fk_check)"
       fk_position_tolerance_mm="$(arg fk_position_tolerance_mm)"

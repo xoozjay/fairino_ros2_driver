@@ -14,9 +14,7 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 
 from launch import LaunchDescription
-from launch.actions import (
-    DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, RegisterEventHandler)
-from launch.event_handlers import OnProcessExit
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import Command, LaunchConfiguration
 
 from launch_ros.actions import Node
@@ -46,7 +44,6 @@ def launch_setup(context, *args, **kwargs):
     fk_check = LaunchConfiguration('fk_check').perform(context)
     fk_position_tolerance_mm = LaunchConfiguration('fk_position_tolerance_mm').perform(context)
     fk_angle_tolerance_deg = LaunchConfiguration('fk_angle_tolerance_deg').perform(context)
-    activate_hardware = LaunchConfiguration('activate_hardware').perform(context).lower() in ('true', '1')
     gripper = LaunchConfiguration('gripper').perform(context)
     gripper_index = LaunchConfiguration('gripper_index').perform(context)
     if gripper not in ('none', 'pgi140'):
@@ -100,10 +97,8 @@ def launch_setup(context, *args, **kwargs):
     if not mock:
         cm_params['update_rate'] = real_update_rate
         cm_params['enforce_command_limits'] = True
-        # Start configured but NOT active. If the controller manager activated the hardware itself
-        # and a precondition failed (emergency stop, fault, not enabled), ros2_control would abort
-        # the whole process, and with it the reset_error service. The activation below is an explicit
-        # step whose failure leaves everything else running.
+        # Start configured but NOT active. Real hardware stays Inactive on startup; the operator
+        # activates it explicitly (activation also resets faults) and then activates JTC.
         cm_params['hardware_components_initial_state'] = {'inactive': [component]}
 
     # robot_state_publisher: URDF -> TF (frames carry tf_prefix already)
@@ -135,11 +130,14 @@ def launch_setup(context, *args, **kwargs):
         namespace=namespace,
         arguments=['joint_state_broadcaster', '--param-file', processed_file],
     )
+    jtc_args = ['joint_trajectory_controller', '--param-file', processed_file]
+    if not mock:
+        jtc_args = ['joint_trajectory_controller', '--inactive', '--param-file', processed_file]
     jtc = Node(
         package='controller_manager',
         executable='spawner',
         namespace=namespace,
-        arguments=['joint_trajectory_controller', '--param-file', processed_file],
+        arguments=jtc_args,
     )
 
     # The gripper action: the mock's parallel_gripper_action_controller; on real hardware the plugin
@@ -153,18 +151,7 @@ def launch_setup(context, *args, **kwargs):
             arguments=['gripper_controller', '--param-file', processed_file],
         ))
 
-    nodes = [rsp, control_node, jsb]
-    if mock or not activate_hardware:
-        nodes += commanding
-    else:
-        cm_name = '/' + (namespace + '/' if namespace else '') + 'controller_manager'
-        activate = ExecuteProcess(
-            cmd=['ros2', 'control', 'set_hardware_component_state', component, 'active',
-                 '--controller-manager', cm_name],
-            output='screen')
-        # the trajectory controller needs the command interfaces, which exist once active
-        nodes.append(activate)
-        nodes.append(RegisterEventHandler(OnProcessExit(target_action=activate, on_exit=commanding)))
+    nodes = [rsp, control_node, jsb] + commanding
 
     # Optional: attach the robot base to a shared world frame
     if use_world_tf:
@@ -224,9 +211,6 @@ def generate_launch_description():
                               description='cross-check flange_cur_pos against our forward kinematics'),
         DeclareLaunchArgument('fk_position_tolerance_mm', default_value='10.0'),
         DeclareLaunchArgument('fk_angle_tolerance_deg', default_value='1.0'),
-        DeclareLaunchArgument('activate_hardware', default_value='true',
-                              description='real hardware: activate the component after startup '
-                                          '(false: leave it inactive, e.g. to reset a fault first)'),
         DeclareLaunchArgument('mock_gpio_commands', default_value='false',
                               description='mock only: loop-back command interfaces on the fr_status and speed_scaling gpios'),
         DeclareLaunchArgument('gripper', default_value='none',
