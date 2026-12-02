@@ -50,9 +50,12 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(Threads REQUIRED)
 
+  # Also exported (testing builds only) for the driver's tests: fr_client_library::fr_fake_controller
   add_library(fr_fake_controller STATIC test/fake_controller.cpp)
   target_include_directories(fr_fake_controller
-    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/test
+    PUBLIC
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/test>
+      $<INSTALL_INTERFACE:include/${PROJECT_NAME}/testing>
     PRIVATE ${XMLRPC_C_INCLUDE_DIR})
   target_link_libraries(fr_fake_controller
     PUBLIC ${PROJECT_NAME} Threads::Threads
@@ -64,6 +67,8 @@ if(BUILD_TESTING)
       ${XMLRPC_UTIL_LIB})
   target_compile_features(fr_fake_controller PUBLIC cxx_std_17)
   target_compile_options(fr_fake_controller PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  install(FILES test/fake_controller.hpp DESTINATION include/${PROJECT_NAME}/testing)
+  install(TARGETS fr_fake_controller EXPORT export_${PROJECT_NAME} ARCHIVE DESTINATION lib)
 
   ament_add_gtest(test_version_and_model test/test_version_and_model.cpp)
   target_link_libraries(test_version_and_model ${PROJECT_NAME})
