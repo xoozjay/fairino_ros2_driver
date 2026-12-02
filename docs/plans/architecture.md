@@ -21,7 +21,7 @@ AI Slop, bad architecture with short-sight decision by me.
 ## Done when
 
 - `./scripts/check.sh` 通过；每个 PR 经维护者审阅后合入 `wip/driver-rewrite`
-- 真机（mock 与真机同一组检查）：一条轨迹到达终点；运动中取消轨迹不触发停机；机器人故障停发并经重新激活（激活时复位）恢复；
+- 真机（mock 与真机同一组检查）：一条轨迹到达终点；新轨迹抢占旧轨迹时不回跳；机器人故障停发并经重新激活（激活时复位）恢复；
   急停后报链路中断、控制箱断电重启后 configure → activate 恢复；夹爪激活、开、合、夹住
 - 旧插件、`GripperSender`、旧客户端库中被替换的代码删除；README 与 `docs/architecture.md` 改为描述新实现
 
@@ -338,8 +338,15 @@ stateDiagram-v2
 
 由于发送指令到状态帧回报到达有无法消除的延迟（网络+控制箱20ms，机械臂自身控制惯性80-110ms不等），JTC 需要配置 open_loop_control，以防中断轨迹的回跳。
 
-- 待确认：jazzy 的 JTC 在 `open_loop_control` 下取消/中止时的保持点是否取上一条命令；开环下 `constraints`
-  的路径与目标容差如何计算。需要 JTC 源码（当前 `references/` 没有），见 Approach 第 4 步
+jazzy 的 JTC（4.43.1）中 `open_loop_control` 已弃用，改用 `interpolate_from_desired_state: true`（参数说明：
+`joint_trajectory_controller_parameters.yaml`）。它的效果与边界：
+
+- 收到新轨迹时，以上一条命令为插值起点：新目标抢占旧目标不回跳
+- 取消、超出路径或目标容差时，JTC 保持的是状态接口读到的反馈位置（`set_hold_position()` 取 `state_current_`，与该参数无关；
+  `decelerate_on_cancel` 同样从反馈位置起步）。命令因此一步跳回约“速度 × 跟随滞后（约 130 ms）”。驱动照常转发（不检查点位数值）：
+  真机 launch 打开了 `enforce_command_limits`，这一步被钳成按 URDF 速度限位的反向运动；没有钳位时控制箱报故障
+- 接受这一行为：慢速时跳回量小；运动中不要取消轨迹，要停下用停用硬件（无故障时发 `STOP`）
+- `constraints` 保持现有取值：路径容差按跟随滞后放宽，只有真正跟不上时才中止
 
 ### 故障与恢复
 
@@ -464,8 +471,8 @@ configure 与 activate 时的检查：控制箱型号必须对应 launch 的 `mo
 2. 在本分支直接替换：删除旧插件（`fr_robot_driver` 的 `src/`、`include/`、`test/` 与 `fr_robot_driver.xml`），mock 管线照常可用
 3. 接口解析库子代理：按“接口解析库对驱动的约定”重写，xmlrpc-c + libcurl；协议级假控制器；单元测试。旧库的代码与测试
    全部删除，测试按本文重写，不沿用旧测试。新依赖写进 `package.xml`，需重建开发镜像
-4. 取得 jazzy JTC 源码，回答“JTC 配置”的待确认项，结论写回本文；`config/controllers.yaml` 加 `open_loop_control: true`，按结论调整
-   `constraints`
+4. ~~确认 JTC 行为~~（2026-12-02，见“JTC 配置”）；`config/controllers.yaml` 的 JTC 加 `interpolate_from_desired_state: true`，
+   并入第 5 步
 5. 驱动子代理：线程、三缓、状态机、插件、ROS 接口；对假控制器的测试。新依赖 `kdl_parser`，需重建开发镜像
 6. 真机：伺服轨迹、取消、故障与激活时复位、急停、夹爪。控制箱地址取 `$FR_ROBOT_IP`；访问经 `flock /tmp/fr_robot_<ip>.lock`；
    运动前确认有人在急停旁与允许的运动范围；夹爪指令与激活（含复位）只由操作者发起
