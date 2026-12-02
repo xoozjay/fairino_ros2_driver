@@ -462,14 +462,14 @@ configure 与 activate 时的检查：控制箱型号必须对应 launch 的 `mo
 
 1. ~~维护者审定本稿~~（2026-12-01）
 2. 在本分支直接替换：删除旧插件（`fr_robot_driver` 的 `src/`、`include/`、`test/` 与 `fr_robot_driver.xml`），mock 管线照常可用
-3. 接口解析库子代理：按“接口解析库对驱动的约定”重写，xmlrpc-c + libcurl；协议级假控制器；单元测试。新依赖写进
-   `package.xml`，需重建开发镜像
+3. 接口解析库子代理：按“接口解析库对驱动的约定”重写，xmlrpc-c + libcurl；协议级假控制器；单元测试。旧库的代码与测试
+   全部删除，测试按本文重写，不沿用旧测试。新依赖写进 `package.xml`，需重建开发镜像
 4. 取得 jazzy JTC 源码，回答“JTC 配置”的待确认项，结论写回本文；`config/controllers.yaml` 加 `open_loop_control: true`，按结论调整
    `constraints`
 5. 驱动子代理：线程、三缓、状态机、插件、ROS 接口；对假控制器的测试。新依赖 `kdl_parser`，需重建开发镜像
 6. 真机：伺服轨迹、取消、故障与激活时复位、急停、夹爪。控制箱地址取 `$FR_ROBOT_IP`；访问经 `flock /tmp/fr_robot_<ip>.lock`；
    运动前确认有人在急停旁与允许的运动范围；夹爪指令与激活（含复位）只由操作者发起
-7. 删除旧库中被替换的代码；README、`docs/architecture.md`、`docs/fault_handling.md`、`AGENTS.md` 的文档地图改写
+7. README、`docs/architecture.md`、`docs/fault_handling.md`、`AGENTS.md` 的文档地图改写
 
 ## 不在范围
 
