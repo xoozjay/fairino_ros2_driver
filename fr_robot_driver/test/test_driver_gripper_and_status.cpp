@@ -539,7 +539,6 @@ TEST_F(DriverGripperAndStatusTest, ReactivateAbortsPendingGoalAndLinkLossDuringG
 {
   GripperRig rig;
   fr_robot_driver::test_support::UrdfOptions opt;
-  opt.link_timeout_ms = 40;
   opt.reconnect_interval_ms = 60;
   opt.gripper_stable_ms = 50;
   rig.setup(opt, 0ms);

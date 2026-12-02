@@ -73,7 +73,8 @@ TCP
   `flange_cur_pos` 112、`actual_qd` 160、`tool` 432、`EmergencyStop` 549、`gripper_motiondone` 554、`mc_queue_len` 555、
   `collisionState` 559、`safety_stop0_state` 564、`safety_stop1_state` 565、`gripper_fault` 567、`gripper_active` 569、
   `gripper_position` 571、`rbtEnableState` 771；校验和在帧尾
-- 推送周期默认 8 ms；本驱动不修改（不调用 `SetRobotRealtimeStateSamplePeriod`）
+- 推送周期默认 8 ms，可配 8–100 ms；本驱动不修改（不调用 `SetRobotRealtimeStateSamplePeriod`），configure 时用
+  `GetRobotRealtimeStateSamplePeriod` 读一次
 - 驱动用到的字段：关节位置（deg）与速度（deg/s）、法兰位姿（前三个 mm，后三个 deg：绕固定轴 X、Y、Z，R = Rz·Ry·Rx）、
   `main_code`/`sub_code`、`EmergencyStop`、`collisionState`、`safety_stop0_state`/`safety_stop1_state`、`rbtEnableState`（1 = 使能）、
   `robot_state`（4 = 拖动示教）、运动队列长度 `mc_queue_len`、工具号 `tool`、夹爪 `gripper_active`（位图，夹爪 N 为第 N−1 位）、
@@ -143,7 +144,7 @@ TCP
 - 状态：`StateStream`——连接 20004；阻塞地取下一帧（带超时），返回裁剪后的状态结构（只含上文“驱动用到的字段”）；关闭
 - 状态帧的原始布局与裁剪后的状态结构分开定义，由一个解析函数把前者映射到后者。以后需要新的状态时，只改裁剪结构与
   解析函数；这是状态帧与驱动之间唯一的耦合
-- 指令：`RobotApi`——20003 上的同步调用，每个方法一个函数：`GetSoftwareVersion`、
+- 指令：`RobotApi`——20003 上的同步调用，每个方法一个函数：`GetSoftwareVersion`、`GetRobotRealtimeStateSamplePeriod`、
   `GetTargetPayload`、`GetTargetPayloadCog`、`GetTCPOffset`、`ServoMoveStart`、`ServoJ(q_deg, cmdT)`、`ServoMoveEnd`、
   `ResetAllError`、`ActGripper`、`MoveGripper`（固定 `block = 1`）。每次调用的超时由调用方给
 - 连接管理在库内：遵守 `Connection: close`；同一连接满 30 个请求前、或空闲超过 13 s 后，在下一次请求之前换一条新连接；
@@ -211,7 +212,7 @@ flowchart LR
 - 线程把每帧解析成裁剪后的状态结构，写入各读者的三缓；读者拿到的就是这个结构，不再接触原始字节
 - 读者三个：实时线程、普通指令线程、执行器线程（`~/status`、服务的前置检查）；每个读者一份三缓。执行器线程的
   回调可能并发，读执行器那份三缓时加锁
-- 超过 `link_timeout_ms` 没有完整帧即判链路断开
+- 超过链路断开超时没有完整帧即判链路断开：configure 之前为 100 ms，configure 时按读到的推送周期设为 max(3 × 推送周期, 100 ms)
 - 判链路断开时：向各三缓写一份“链路断开”快照（带断开时刻），并把原子的“链路断开计数”加一；读者只看快照，不各自判超时
 - 从 `on_init` 起连接 20004，直到析构；断开时每 2 s 重连（只读）。configure、cleanup 不动 20004。这样硬件处于任何生命周期状态
   （包括操作者发起的 configure 失败），`~/status` 都能显示控制箱自报的状态。启动时的 configure 失败则快速失败：
@@ -326,7 +327,7 @@ stateDiagram-v2
 
 ### 生命周期
 
-- `on_configure`（执行器线程）按序：连 20003 → `GetSoftwareVersion`（版本白名单、型号）→ 等状态帧线程有新鲜帧（最多 2 s）
+- `on_configure`（执行器线程）按序：连 20003 → `GetSoftwareVersion`（版本白名单、型号）→ `GetRobotRealtimeStateSamplePeriod`（设链路断开超时）→ 等状态帧线程有新鲜帧（最多 2 s）
   → 法兰核对 → 读负载、重心、TCP 与工具号记日志 → 连 8080。任一步失败：关闭已建立的连接，返回 FAILURE。
   成功后记下链路断开计数，普通指令线程进入“无会话”
 - `on_deactivate`：置停用标志，唤醒普通指令线程（Streaming/Paused → Stopping；夹爪中则等结束）；返回 SUCCESS
@@ -374,7 +375,7 @@ jazzy 的 JTC（4.43.1）中 `open_loop_control` 已弃用，改用 `interpolate
 
 | 名称 | 值 | 说明 |
 |---|---|---|
-| `link_timeout_ms` | 24 | 链路断开判定：3 个 8 ms 推送周期 |
+| 链路断开超时 | max(3 × 推送周期, 100 ms) | configure 之前 100 ms |
 | 20004 重连间隔 | 2 s | 链路断开后 |
 | configure 等首帧 | 2000 ms | |
 | `ServoJ` 调用超时 | 100 ms | |

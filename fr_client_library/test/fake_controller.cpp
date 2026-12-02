@@ -438,6 +438,19 @@ struct FakeController::Impl
       return xmlrpc_c::rpcOutcome(xmlrpc_c::value_array(arr));
     }
 
+    if (method == "GetRobotRealtimeStateSamplePeriod") {
+      params.verifyEnd(0);
+      if (has_forced_err) {
+        xmlrpc_c::carray arr{xmlrpc_c::toValue(forced_err)};
+        return xmlrpc_c::rpcOutcome(xmlrpc_c::value_array(arr));
+      }
+      // the push period; manual push (0) reports the controller default, 8 ms
+      const int period_ms = options.state_period.count() > 0 ?
+        static_cast<int>(options.state_period.count()) : 8;
+      xmlrpc_c::carray arr{xmlrpc_c::toValue(0), xmlrpc_c::toValue(period_ms)};
+      return xmlrpc_c::rpcOutcome(xmlrpc_c::value_array(arr));
+    }
+
     if (method == "GetTargetPayload") {
       (void)params.getInt(0);
       params.verifyEnd(1);

@@ -8,9 +8,11 @@
 
 using namespace fr_client_library;
 
-TEST(RobotApiTest, CallsAllTenMethodsWithExpectedWireArguments)
+TEST(RobotApiTest, CallsAllMethodsWithExpectedWireArguments)
 {
-  FakeController ctrl;
+  FakeController::Options opts;
+  opts.state_period = std::chrono::milliseconds(10);
+  FakeController ctrl(opts);
   ctrl.setVersionInfo("FR5-V1-002(V6.0)", "v3.8.4.2", "V3.8.15-QX");
   ctrl.setPayloadInfo(2.25, {1.0, -2.0, 35.0}, {0.0, 0.0, 140.0, 0.0, 90.0, 0.0});
 
@@ -25,6 +27,10 @@ TEST(RobotApiTest, CallsAllTenMethodsWithExpectedWireArguments)
   EXPECT_EQ(ver.value.controller_version, "V3.8.15-QX");
   ASSERT_TRUE(ver.value.parsed_version.has_value());
   EXPECT_EQ(*ver.value.parsed_version, (SoftwareVersion{3, 8, 4}));
+
+  const auto period = api.getRealtimeStateSamplePeriod(std::chrono::milliseconds(500));
+  ASSERT_TRUE(period.ok());
+  EXPECT_EQ(period.value, 10);
 
   const auto payload = api.getTargetPayload(std::chrono::milliseconds(500));
   ASSERT_TRUE(payload.ok());

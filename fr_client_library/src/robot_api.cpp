@@ -528,6 +528,24 @@ ApiResult<SoftwareVersionInfo> RobotApi::getSoftwareVersion(std::chrono::millise
   return r;
 }
 
+ApiResult<int> RobotApi::getRealtimeStateSamplePeriod(std::chrono::milliseconds timeout)
+{
+  ApiResult<int> r;
+  xmlrpc_c::carray rest;
+  r.status = impl_->callArray(
+    "GetRobotRealtimeStateSamplePeriod", xmlrpc_c::paramList{}, timeout, rest);
+  if (!r.ok()) {
+    return r;
+  }
+  if (rest.size() != 1 || rest[0].type() != xmlrpc_c::value::TYPE_INT) {
+    impl_->destroyEasy();
+    r.status = makeNoResponse("GetRobotRealtimeStateSamplePeriod: expected [errcode, period]");
+    return r;
+  }
+  r.value = xmlrpc_c::value_int(rest[0]);
+  return r;
+}
+
 ApiResult<double> RobotApi::getTargetPayload(std::chrono::milliseconds timeout)
 {
   ApiResult<double> r;

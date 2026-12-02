@@ -30,7 +30,6 @@ struct UrdfOptions
   double fk_ang_tol_deg = 1.0;
   bool has_gripper = false;
   int gripper_index = 1;
-  int link_timeout_ms = 60;
   int reconnect_interval_ms = 80;
   int configure_first_frame_ms = 2000;
   int servoj_timeout_ms = 100;
@@ -152,7 +151,6 @@ inline std::string makeFairino5Urdf(const UrdfOptions & opt)
       <param name="fk_check">)" << (opt.fk_check ? "true" : "false") << R"(</param>
       <param name="fk_position_tolerance_mm">)" << opt.fk_pos_tol_mm << R"(</param>
       <param name="fk_angle_tolerance_deg">)" << opt.fk_ang_tol_deg << R"(</param>
-      <param name="link_timeout_ms">)" << opt.link_timeout_ms << R"(</param>
       <param name="reconnect_interval_ms">)" << opt.reconnect_interval_ms << R"(</param>
       <param name="configure_first_frame_ms">)" << opt.configure_first_frame_ms << R"(</param>
       <param name="servoj_timeout_ms">)" << opt.servoj_timeout_ms << R"(</param>

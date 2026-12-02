@@ -19,18 +19,9 @@ namespace fr_robot_driver
 {
 namespace
 {
-constexpr double kReadbackThresholdDeg = 0.01;
-
-bool withinReadbackTolerance(
-  const std::array<double, 6> & cur_deg, const std::array<double, 6> & target_deg)
-{
-  for (std::size_t i = 0; i < 6; ++i) {
-    if (std::abs(cur_deg[i] - target_deg[i]) > kReadbackThresholdDeg) {
-      return false;
-    }
-  }
-  return true;
-}
+// Streaming -> Paused after this long without a new point: a dead band that does not depend on
+// cmdT or on the state frame push period.
+constexpr auto kIdlePause = std::chrono::milliseconds(100);
 
 std::string formatArray(const double * data, std::size_t n)
 {
@@ -409,7 +400,6 @@ void CommandWorker::transitionToOffline(bool preserve_configure)
   cleanup_requested_.store(false, std::memory_order_release);
   protective_stop_.store(false, std::memory_order_release);
   stop_need_instant_stop_ = false;
-  has_last_sent_q_ = false;
   has_shortened_ = false;
   last_logged_err_.clear();
 
@@ -479,8 +469,6 @@ void CommandWorker::sendServoJ(const std::array<double, 6> & q_deg, const StateS
   } else if (st.outcome == fr_client_library::ApiOutcome::ControllerError) {
     logControllerError("ServoJ", st.code);
   }
-  last_sent_q_deg_ = q_deg;
-  has_last_sent_q_ = true;
 }
 
 void CommandWorker::handleConfigure(const std::shared_ptr<Request> & req)
@@ -540,6 +528,18 @@ void CommandWorker::handleConfigure(const std::shared_ptr<Request> & req)
       "', expected '" + opts_.expected_model + "'");
     return;
   }
+
+  const auto period_res = api_.getRealtimeStateSamplePeriod(rpc_timeout);
+  if (!period_res.ok()) {
+    fail("GetRobotRealtimeStateSamplePeriod failed: " + period_res.status.message);
+    return;
+  }
+  const auto link_timeout =
+    std::max(std::chrono::milliseconds(3 * period_res.value), std::chrono::milliseconds(100));
+  state_receiver_.setLinkTimeout(link_timeout);
+  RCLCPP_INFO(
+    logger_, "State frame push period %d ms; link-loss timeout %lld ms", period_res.value,
+    static_cast<long long>(link_timeout.count()));
 
   // Wait for a fresh state frame using readCmd() + semaphore wakeup.
   const auto frame_deadline =
@@ -603,7 +603,6 @@ void CommandWorker::handleConfigure(const std::shared_ptr<Request> & req)
   cleanup_requested_.store(false, std::memory_order_release);
   protective_stop_.store(false, std::memory_order_release);
   session_fault_stop_.store(false, std::memory_order_release);
-  has_last_sent_q_ = false;
   has_shortened_ = false;
   last_logged_err_.clear();
   ring_.clear();
@@ -867,7 +866,6 @@ void CommandWorker::handleStopping()
   }
 
   deactivate_requested_.store(false, std::memory_order_release);
-  has_last_sent_q_ = false;
   has_shortened_ = false;
   setState(State::NoSession);
 }
@@ -949,7 +947,6 @@ void CommandWorker::run()
                 // deactivation, the next loop iteration in Paused immediately enters Stopping.
                 protective_stop_.store(false, std::memory_order_release);
                 session_fault_stop_.store(false, std::memory_order_release);
-                has_last_sent_q_ = false;
                 has_shortened_ = false;
                 setState(State::Paused);
                 completeRequest(req, {true, 0, "ok"});
@@ -987,6 +984,7 @@ void CommandWorker::run()
         JointPoint pt;
         const bool popped = ring_.pop(pt);
         if (popped && pt.changed) {
+          last_new_point_time_ = std::chrono::steady_clock::now();
           setState(State::Streaming);
           sendServoJ(pt.q_deg, snap);
           continue;
@@ -1032,19 +1030,14 @@ void CommandWorker::run()
 
         JointPoint pt;
         if (ring_.pop(pt)) {
-          sendServoJ(pt.q_deg, snap);
-          if (!pt.changed && !opts_.pause_when_idle &&
-              snap.raw.mc_queue_len == 0 &&
-              withinReadbackTolerance(snap.raw.q_deg, last_sent_q_deg_))
-          {
-            setState(State::Paused);
+          if (pt.changed) {
+            last_new_point_time_ = std::chrono::steady_clock::now();
           }
+          sendServoJ(pt.q_deg, snap);
           continue;
         }
 
-        if (snap.raw.mc_queue_len == 0 &&
-            (!has_last_sent_q_ || withinReadbackTolerance(snap.raw.q_deg, last_sent_q_deg_)))
-        {
+        if (std::chrono::steady_clock::now() - last_new_point_time_ >= kIdlePause) {
           setState(State::Paused);
           continue;
         }
@@ -1104,7 +1097,9 @@ void CommandWorker::run()
     }
 
     if (!hasImmediateWork(state_receiver_.readCmd())) {
-      waitUntilWakeOr(std::chrono::steady_clock::time_point::max());
+      waitUntilWakeOr(
+        state_.load(std::memory_order_acquire) == State::Streaming ?
+        last_new_point_time_ + kIdlePause : std::chrono::steady_clock::time_point::max());
     }
   }
 

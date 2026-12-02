@@ -92,7 +92,6 @@ private:
   std::string gripper_joint_;
   int gripper_index_ = 1;
 
-  int link_timeout_ms_ = 24;
   int reconnect_interval_ms_ = 2000;
   int configure_first_frame_ms_ = 2000;
   int servoj_timeout_ms_ = 100;

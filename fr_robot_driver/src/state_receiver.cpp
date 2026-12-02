@@ -80,7 +80,6 @@ void StateReceiver::run()
   std::chrono::steady_clock::time_point last_frame_time{};
   std::chrono::steady_clock::time_point last_link_lost_time{};
 
-  const auto link_timeout = std::chrono::milliseconds(opts_.link_timeout_ms);
   const auto reconnect_interval = std::chrono::milliseconds(opts_.reconnect_interval_ms);
   const auto connect_timeout = std::chrono::milliseconds(1000);
 
@@ -98,7 +97,8 @@ void StateReceiver::run()
 
     while (!stop_.load(std::memory_order_acquire)) {
       fr_client_library::RobotState raw{};
-      const auto st = stream_.readNext(raw, link_timeout);
+      const auto st = stream_.readNext(
+        raw, std::chrono::milliseconds(link_timeout_ms_.load(std::memory_order_acquire)));
       if (stop_.load(std::memory_order_acquire)) {
         break;
       }

@@ -143,7 +143,6 @@ bool FrRobotHardwareInterface::parseParams()
     has_gripper_ = !gripper_joint_.empty();
     gripper_index_ = getIntOr(p, "gripper_index", 1);
 
-    link_timeout_ms_ = getIntOr(p, "link_timeout_ms", 24);
     reconnect_interval_ms_ = getIntOr(p, "reconnect_interval_ms", 2000);
     configure_first_frame_ms_ = getIntOr(p, "configure_first_frame_ms", 2000);
     servoj_timeout_ms_ = getIntOr(p, "servoj_timeout_ms", 100);
@@ -270,7 +269,6 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_init(
   StateReceiver::Options sr_opts;
   sr_opts.ip = ip_;
   sr_opts.port = state_port_;
-  sr_opts.link_timeout_ms = link_timeout_ms_;
   sr_opts.reconnect_interval_ms = reconnect_interval_ms_;
   sr_opts.has_gripper = has_gripper_;
   sr_opts.gripper_index = gripper_index_;

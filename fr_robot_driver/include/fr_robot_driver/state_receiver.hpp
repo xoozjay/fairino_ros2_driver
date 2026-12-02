@@ -23,7 +23,6 @@ public:
   {
     std::string ip;
     uint16_t port = 20004;
-    int link_timeout_ms = 24;
     int reconnect_interval_ms = 2000;
     bool has_gripper = false;
     int gripper_index = 1;
@@ -62,6 +61,12 @@ public:
   // opening tracker knows whether a 0% frame precedes the first non-zero reading.
   void setMoveHint(int target_pct);
 
+  // Link-loss timeout: max(3 x push period, 100 ms); 100 ms until configure reads the period.
+  void setLinkTimeout(std::chrono::milliseconds timeout)
+  {
+    link_timeout_ms_.store(static_cast<int>(timeout.count()), std::memory_order_release);
+  }
+
 private:
   void run();
   void publishAll(const StateSnapshot & snap);
@@ -78,6 +83,7 @@ private:
 
   GripperOpeningTracker opening_tracker_;
   std::atomic<uint64_t> link_loss_count_{0};
+  std::atomic<int> link_timeout_ms_{100};
   std::atomic<uint64_t> gripper_zero_seq_{0};
   std::atomic<uint64_t> move_seq_{0};
   std::atomic<int> active_move_target_pct_{-1};

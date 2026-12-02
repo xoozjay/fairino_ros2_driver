@@ -72,6 +72,8 @@ public:
   bool connected() const;
 
   ApiResult<SoftwareVersionInfo> getSoftwareVersion(std::chrono::milliseconds timeout);
+  // State frame push period [ms] (read only: the driver never changes it).
+  ApiResult<int> getRealtimeStateSamplePeriod(std::chrono::milliseconds timeout);
   ApiResult<double> getTargetPayload(std::chrono::milliseconds timeout);
   ApiResult<std::array<double, 3>> getTargetPayloadCog(std::chrono::milliseconds timeout);
   ApiResult<std::array<double, 6>> getTcpOffset(std::chrono::milliseconds timeout);

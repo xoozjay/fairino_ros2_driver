@@ -235,8 +235,7 @@ private:
   std::deque<std::shared_ptr<Request>> req_queue_;
 
   // CommandWorker-thread-only state:
-  std::array<double, 6> last_sent_q_deg_{};
-  bool has_last_sent_q_ = false;
+  std::chrono::steady_clock::time_point last_new_point_time_{};  // Streaming dead band
   bool has_shortened_ = false;
   std::chrono::steady_clock::time_point last_shorten_time_{};
   bool stop_need_instant_stop_ = false;

@@ -268,7 +268,7 @@ TEST_F(DriverServoAndFaultsTest, ExpiredRequestBeforeStartingIsNotExecuted)
   fr_robot_driver::FkChecker fk;
   fr_robot_driver::CommandWorker * cw_ptr = nullptr;
   fr_robot_driver::StateReceiver sr(
-    {"127.0.0.1", ctrl.statePort(), 60, 80, false, 1},
+    {"127.0.0.1", ctrl.statePort(), 80, false, 1},
     [&]() {
       if (cw_ptr) {
         cw_ptr->wake();
@@ -306,6 +306,64 @@ TEST_F(DriverServoAndFaultsTest, ExpiredRequestBeforeStartingIsNotExecuted)
   EXPECT_FALSE(cw.servoMoveStart(25ms).ok);
   cw.requestDeactivate();
   ASSERT_TRUE(waitUntil([&]() { return ctrl.callCount("ServoMoveEnd") >= 1u; }));
+  ASSERT_TRUE(cw.waitForNoSession(1000ms));
+}
+
+TEST_F(DriverServoAndFaultsTest, StreamingPausesOnlyAfterTheDeadBand)
+{
+  // Spec: Streaming -> Paused when no new point arrived for 100 ms, whatever cmdT, the push
+  // period and the readback are.
+  fr_client_library::FakeController::Options fopt;
+  fopt.state_period = 8ms;
+  fr_client_library::FakeController ctrl(fopt);
+  ctrl.setVersionInfo("FR5-V1-002(V6.0)", "v3.8.4.2", "v3.8.4");
+  ctrl.setState(fr_robot_driver::test_support::makeHealthyZeroFrame());
+
+  fr_robot_driver::GripperSlot slot;
+  fr_robot_driver::FkChecker fk;
+  fr_robot_driver::CommandWorker * cw_ptr = nullptr;
+  fr_robot_driver::StateReceiver sr(
+    {"127.0.0.1", ctrl.statePort(), 80, false, 1},
+    [&]() {
+      if (cw_ptr) {
+        cw_ptr->wake();
+      }
+    });
+  fr_robot_driver::InstantWorker iw("127.0.0.1", ctrl.instantPort());
+  fr_robot_driver::CommandWorker::Options cw_opt;
+  cw_opt.ip = "127.0.0.1";
+  cw_opt.rpc_port = ctrl.rpcPort();
+  cw_opt.expected_model = "fairino5_v6";
+  cw_opt.fk_check = false;
+  fr_robot_driver::CommandWorker cw(
+    cw_opt, rclcpp::get_logger("test_dead_band"), sr, iw, slot, fk);
+  cw_ptr = &cw;
+  sr.start();
+  iw.start();
+  cw.start();
+
+  ASSERT_TRUE(cw.configure(2000ms).ok);
+  ASSERT_TRUE(cw.servoMoveStart(1000ms).ok);
+  ASSERT_EQ(cw.state(), fr_robot_driver::CommandWorker::State::Paused);
+
+  // A slow move: a new point every 8 ms, the readback already on it and the firmware queue empty.
+  using State = fr_robot_driver::CommandWorker::State;
+  std::array<double, 6> q{};
+  auto last_point = std::chrono::steady_clock::now();
+  for (int i = 1; i <= 25; ++i) {
+    q[0] = i * 0.001;
+    ctrl.modifyState([&](auto & f) { f.jt_cur_pos[0] = q[0]; });
+    last_point = std::chrono::steady_clock::now();
+    ASSERT_TRUE(cw.pushPoint(q, true));
+    std::this_thread::sleep_for(8ms);
+    EXPECT_EQ(cw.state(), State::Streaming) << "point " << i;
+  }
+
+  // No more points: Paused once the dead band after the last point has passed.
+  ASSERT_TRUE(waitUntil([&]() { return cw.state() == State::Paused; }));
+  EXPECT_GE(std::chrono::steady_clock::now() - last_point, 100ms);
+
+  cw.requestDeactivate();
   ASSERT_TRUE(cw.waitForNoSession(1000ms));
 }
 
@@ -467,7 +525,6 @@ TEST_F(DriverServoAndFaultsTest, LinkLossReturnsErrorFromReadAndRecoversEndToEnd
 {
   TestRig rig;
   fr_robot_driver::test_support::UrdfOptions opt;
-  opt.link_timeout_ms = 40;
   opt.reconnect_interval_ms = 50;
   rig.setup(opt, 0ms);  // Manual frame pushing for deterministic link-down/up
 
