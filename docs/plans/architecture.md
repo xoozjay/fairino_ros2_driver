@@ -214,7 +214,8 @@ flowchart LR
 - 超过 `link_timeout_ms` 没有完整帧即判链路断开
 - 判链路断开时：向各三缓写一份“链路断开”快照（带断开时刻），并把原子的“链路断开计数”加一；读者只看快照，不各自判超时
 - 从 `on_init` 起连接 20004，直到析构；断开时每 2 s 重连（只读）。configure、cleanup 不动 20004。这样硬件处于任何生命周期状态
-  （包括 configure 失败），`~/status` 都能显示控制箱自报的状态
+  （包括操作者发起的 configure 失败），`~/status` 都能显示控制箱自报的状态。启动时的 configure 失败则快速失败：
+  controller_manager 按默认的 `shutdown_on_initial_state_failure` 直接退出，原因看 launch 日志
 
 ### 普通指令线程（状态机）
 
