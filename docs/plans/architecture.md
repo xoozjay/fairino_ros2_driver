@@ -20,7 +20,7 @@ AI Slop, bad architecture with short-sight decision by me.
 ## Done when
 
 - `./scripts/check.sh` 通过；每个 PR 经维护者审阅后合入 `wip/driver-rewrite`
-- 真机（mock 与真机同一组检查）：一条轨迹到达终点；运动中取消轨迹不触发停机；机器人故障停发并经 `reset_error` 恢复；
+- 真机（mock 与真机同一组检查）：一条轨迹到达终点；运动中取消轨迹不触发停机；机器人故障停发并经重新激活（激活时复位）恢复；
   急停后报链路中断、控制箱断电重启后 configure → activate 恢复；夹爪激活、开、合、夹住
 - 旧插件、`GripperSender`、旧客户端库中被替换的代码删除；README 与 `docs/architecture.md` 改为描述新实现
 
@@ -72,7 +72,7 @@ TCP
   `flange_cur_pos` 112、`actual_qd` 160、`tool` 432、`EmergencyStop` 549、`gripper_motiondone` 554、`mc_queue_len` 555、
   `collisionState` 559、`safety_stop0_state` 564、`safety_stop1_state` 565、`gripper_fault` 567、`gripper_active` 569、
   `gripper_position` 571、`rbtEnableState` 771；校验和在帧尾
-- 推送周期由 `SetRobotRealtimeStateSamplePeriod` 设置，最小 8 ms；控制箱重启后可能是 10 ms
+- 推送周期默认 8 ms；本驱动不修改（不调用 `SetRobotRealtimeStateSamplePeriod`）
 - 驱动用到的字段：关节位置（deg）与速度（deg/s）、法兰位姿（前三个 mm，后三个 deg：绕固定轴 X、Y、Z，R = Rz·Ry·Rx）、
   `main_code`/`sub_code`、`EmergencyStop`、`collisionState`、`safety_stop0_state`/`safety_stop1_state`、`rbtEnableState`（1 = 使能）、
   `robot_state`（4 = 拖动示教）、运动队列长度 `mc_queue_len`、工具号 `tool`、夹爪 `gripper_active`（位图，夹爪 N 为第 N−1 位）、
@@ -133,6 +133,10 @@ TCP
 | D14 | 通信故障的来源 | 只有状态帧超时（链路断开）；TCP 层的错误由 TCP 处理，20003/8080 调用失败不单独作为故障 |
 | D15 | 伺服与夹爪的切换 | Paused 是带伺服会话的 Idle；伺服与夹爪之间没有直接转移，都经 Idle；夹爪一旦开始，到状态帧报完成为止不离开 |
 | D16 | `STOP` | 发 `STOP` 时先清空待发送的点位与请求 |
+| D17 | 复位 | 由激活顺带：`on_activate` 先发 `ResetAllError`。去掉开机自动激活与 `~/reset_error` 服务（D1 的例外），激活只由操作者发起 |
+| D18 | 状态帧推送周期 | 不修改，用控制箱的设置 |
+| D19 | 20004 的连接 | 从 `on_init` 起连接，整个进程存续期间保持、断开即重连；硬件处于任何生命周期状态，`~/status` 都能显示控制箱自报的状态 |
+| D20 | 控制箱错误码 | 每次调用返回的错误码都打日志（方法名与码）；同一方法连续返回同一码只打一次 |
 
 ## 设计
 
@@ -163,7 +167,7 @@ TCP
 - 状态：`StateStream`——连接 20004；阻塞地取下一帧（带超时），返回裁剪后的状态结构（只含上文“驱动用到的字段”）；关闭
 - 状态帧的原始布局与裁剪后的状态结构分开定义，由一个解析函数把前者映射到后者。以后需要新的状态时，只改裁剪结构与
   解析函数；这是状态帧与驱动之间唯一的耦合
-- 指令：`RobotApi`——20003 上的同步调用，每个方法一个函数：`GetSoftwareVersion`、`Get/SetRobotRealtimeStateSamplePeriod`、
+- 指令：`RobotApi`——20003 上的同步调用，每个方法一个函数：`GetSoftwareVersion`、
   `GetTargetPayload`、`GetTargetPayloadCog`、`GetTCPOffset`、`ServoMoveStart`、`ServoJ(q_deg, cmdT)`、`ServoMoveEnd`、
   `ResetAllError`、`ActGripper`、`MoveGripper`（固定 `block = 1`）。每次调用的超时由调用方给
 - 连接管理在库内：遵守 `Connection: close`；同一连接满 30 个请求前、或空闲超过 13 s 后，在下一次请求之前换一条新连接；
@@ -229,11 +233,9 @@ flowchart LR
 - 线程把每帧解析成裁剪后的状态结构，写入各读者的三缓；读者拿到的就是这个结构，不再接触原始字节
 - 读者三个：实时线程、普通指令线程、执行器线程（`~/status`、服务的前置检查）；每个读者一份三缓（D3）。执行器线程的
   回调可能并发，读执行器那份三缓时加锁
-- 两种模式：运行（configure 成功后）——超过 `comm_timeout_periods` 个状态周期没有完整帧即判链路断开；监视（未 configure，
-  或链路断开后）——超过 500 ms 才判断开（控制箱重启后推送周期可能不是 8 ms）
+- 超过 `link_timeout_ms` 没有完整帧即判链路断开
 - 判链路断开时：向各三缓写一份“链路断开”快照（带断开时刻），并把原子的“链路断开计数”加一；读者只看快照，不各自判超时
-- 链路断开后每 2 s 重连 20004（只读），让 `~/status` 显示控制箱回来后的自报状态；cleanup 时关闭 20004、停止重连
-- configure 时由执行器线程请求它连接 20004，并等首帧（最多 2 s）
+- 从 `on_init` 起连接 20004，直到析构（D19）；断开时每 2 s 重连（只读）。configure、cleanup 不动 20004
 
 ### 普通指令线程（状态机）
 
@@ -281,8 +283,8 @@ stateDiagram-v2
 | 状态 | 做什么 | 受理的请求 |
 |---|---|---|
 | Offline | 无连接 | configure |
-| 无会话（Idle） | 不发运动指令 | 查询、复位、夹爪激活、activate、cleanup |
-| Paused（Idle） | 有伺服会话，不发 `ServoJ`；收到与上一条相同的点位直接丢弃 | 查询、复位、夹爪目标；停用 |
+| 无会话（Idle） | 不发运动指令 | 查询、夹爪激活、activate（含复位）、cleanup |
+| Paused（Idle） | 有伺服会话，不发 `ServoJ` | 查询、夹爪目标与激活；停用 |
 | Streaming | 点位一到就发 `ServoJ`；状态帧 `mc_queue_len > 0` 时本段 cmdT − 1 ms（不小于 1 ms），之后 200 ms 内不再缩短 | 停用；其他请求等回到 Idle |
 | 夹爪待发 | 不发指令，等 `write()` 确认（见下） | 无（请求等） |
 | 夹爪 | 发一次 `MoveGripper` 或 `ActGripper`，按状态帧判定结束 | 无（请求等；停用与故障记下，结束后处理） |
@@ -292,8 +294,11 @@ stateDiagram-v2
   的点位与上一条相同（`write()` 回写确认计数）。确认前点位变化：撤销“夹爪忙”，回到 Paused 按普通规则处理
 - 夹爪结束的条件：状态帧判定完成；或调用返回控制箱错误码（没有执行）；或超时（`MoveGripper` 30 s、`ActGripper` 3 s）。
   夹爪期间收到停用、故障或保护停止：记下，结束回到 Paused 后进 Stopping
-- 停发参数关闭时：Streaming 中点位与上一条相同且回读到位，照常进 Paused，只是继续发 `ServoJ`；Paused 仍是夹爪的唯一入口
-- `ServoJ` 返回控制箱错误码：不升级处理，故障以状态帧为准；无应答：不改变状态（D14）
+- 点位：`write()` 只在点位与上一条不同时入队。本线程在任何状态下都取走队列里的点；Idle 中来了点即转 Streaming，夹爪状态中来的点丢弃
+  （那是 D7 的情形，由 `write()` 处理）。点位只在变化时入队，夹爪期间不积压，队列不会满
+- 停发参数关闭时：`write()` 每个发送周期都入队，Streaming 中照发；点位与上一条相同且回读到位，照常进 Paused 并继续发 `ServoJ`；
+  Paused 仍是夹爪的唯一入口，夹爪状态中来的点丢弃
+- 调用返回控制箱错误码：打日志（D20），不升级处理，故障以状态帧为准；无应答：不改变状态（D14）
 - 执行器请求的截止时刻已过且尚未开始：不执行；已经开始的照常完成，结果丢弃
 - Spline（D8）将来作为 Idle 的另一个出口，与夹爪同样不与 Streaming 直接相连
 
@@ -316,10 +321,12 @@ stateDiagram-v2
 
 `on_activate`（执行器线程）：
 
-1. 拒绝（返回 FAILURE）：无新鲜状态帧；`fault_class ≠ 0`；法兰核对失败；普通指令线程 3 s 内未回到“无会话”（夹爪运动或收尾未完成）
-2. 把 6 个关节的命令接口与“上一条点位”设为该帧的 `jt_cur_pos`（换算成 rad）；清除保护停止
-3. 请求普通指令线程 `ServoMoveStart`，等结果；失败返回 FAILURE
-4. 成功后普通指令线程进入 Paused
+1. 拒绝（返回 FAILURE）：无新鲜状态帧；状态帧报急停（fault_class 2）；普通指令线程 3 s 内未回到“无会话”（夹爪运动或收尾未完成）
+2. 请求普通指令线程发 `ResetAllError`（D17），等状态帧的故障位清零，最多 1 s；仍有故障（含未使能）则返回 FAILURE，日志写明故障
+3. 法兰核对；失败返回 FAILURE
+4. 把 6 个关节的命令接口与“上一条点位”设为该帧的 `jt_cur_pos`（换算成 rad）；清除保护停止
+5. 请求普通指令线程 `ServoMoveStart`，等结果；失败返回 FAILURE
+6. 成功后普通指令线程进入 Paused
 
 ### 实时线程
 
@@ -327,7 +334,7 @@ stateDiagram-v2
   否则按故障字段分级，更新关节、`fault_class`、`speed_scaling`（夹爪忙时 0，否则 1）、夹爪开度。有故障时通知普通指令线程停发，
   `read()` 本身返回 OK（`read()` 返回 `DEACTIVATE` 会被 ros2_control 当作 `ERROR`）
 - `write()`：有故障或保护停止 → 返回 `DEACTIVATE`；夹爪忙（已确认之后）且点位与上一条不同 → 保护停止（D7）；
-  否则入环形队列，不检查点位数值（D13）；环形队列满 → 保护停止
+  否则点位变化时入环形队列，不检查点位数值（D13）
 - 接口句柄在 configure 时缓存，`read()`/`write()` 不做字符串拼接与按名查找
 - 命令单位在插件边界统一换算（ROS 弧度，控制箱度）
 - 控制周期快于 cmdT 时按整数倍抽取：`update_rate_hz × cmd_t_ms / 1000` 必须是 ≥ 1 的整数，否则 `on_init` 失败。
@@ -336,12 +343,12 @@ stateDiagram-v2
 
 ### 生命周期
 
-- `on_configure`（执行器线程）按序：连 20003 → `GetSoftwareVersion`（版本白名单、型号）→ 设置推送周期并读回 → 状态帧线程连
-  20004 并等首帧 → 法兰核对 → 读负载、重心、TCP 与工具号记日志 → 连 8080。任一步失败：关闭已建立的连接，返回 FAILURE。
-  成功后记下链路断开计数，状态帧线程转入运行模式，普通指令线程进入“无会话”
+- `on_configure`（执行器线程）按序：连 20003 → `GetSoftwareVersion`（版本白名单、型号）→ 等状态帧线程有新鲜帧（最多 2 s）
+  → 法兰核对 → 读负载、重心、TCP 与工具号记日志 → 连 8080。任一步失败：关闭已建立的连接，返回 FAILURE。
+  成功后记下链路断开计数，普通指令线程进入“无会话”
 - `on_deactivate`：置停用标志，唤醒普通指令线程（Streaming/Paused → Stopping；夹爪中则等结束）；返回 SUCCESS
 - `on_error`：只置标志；必须返回 SUCCESS（否则进入 FINALIZED）
-- `on_cleanup` / `on_shutdown`：普通指令线程回到 Offline，关闭 20003、8080；状态帧线程关闭 20004、停止重连
+- `on_cleanup` / `on_shutdown`：普通指令线程回到 Offline，关闭 20003、8080
 - 析构：先把节点移出执行器，再关闭各 socket 让阻塞中的调用返回，最后 join 三个线程
 - `~/status` 的 `hardware_state` 由插件自己用原子量记录
 
@@ -356,20 +363,24 @@ stateDiagram-v2
 
 | 情况 | 检测 | 驱动做什么 | 恢复 |
 |---|---|---|---|
-| 机器人故障（fault_class 1） | 状态帧（上文“故障”） | 停发；`write()` 返回 `DEACTIVATE` → Inactive | 操作者排除原因 → `reset_error` → 激活硬件 → 激活控制器 |
-| 状态帧报急停（fault_class 2） | `EmergencyStop ≠ 0` | 同机器人故障；`reset_error` 拒绝 | 控制箱断电重启后 configure → activate |
-| 保护停止（fault_class 1） | `write()`：夹爪期间点位变化（D7）或环形队列满 | 同机器人故障；控制箱未见到该指令 | 操作者重新激活 |
+| 机器人故障（fault_class 1） | 状态帧（上文“故障”） | 停发；`write()` 返回 `DEACTIVATE` → Inactive | 操作者排除原因 → 激活硬件（激活时复位）→ 激活 JTC |
+| 状态帧报急停（fault_class 2） | `EmergencyStop ≠ 0` | 同机器人故障；激活拒绝 | 控制箱断电重启后 configure → activate |
+| 保护停止（fault_class 1） | `write()`：夹爪期间点位变化（D7） | 同机器人故障；控制箱未见到该指令 | 操作者重新激活 |
 | 链路断开（fault_class 3，含急停掉电） | 状态帧线程（D14） | 停发；`read()` 返回 `ERROR` → Unconfigured；关闭 20003、8080 | 控制箱在线后操作者 configure → activate |
 
 故障等级优先级 3 > 2 > 1。
+
+- 硬件 Inactive 时 ros2_control 仍调用 `read()`、状态接口仍可用（`hardware_component.cpp` 380、420 行）：`joint_state_broadcaster`
+  照常发布关节与 `fault_class`
+- `write()` 返回 `DEACTIVATE` 时，controller_manager 停用占用该硬件命令接口的控制器，即 JTC（参数
+  `defaults.deactivate_controllers_on_hardware_self_deactivate`，jazzy 默认 true，`controller_manager.cpp` 3636 行）；旧轨迹不会继续
+- `ERROR`（Unconfigured）后不再调用 `read()`，接口撤下；此时只有 `~/status`
 
 ### 参数与常量
 
 | 名称 | 值 | 说明 |
 |---|---|---|
-| `state_period_ms` | 8 | configure 时设置并读回 |
-| `comm_timeout_periods` | 3 | 运行模式下链路断开判定：3 × 8 = 24 ms |
-| 监视模式断开判定 | 500 ms | 未 configure 或断开后 |
+| `link_timeout_ms` | 24 | 链路断开判定：3 个 8 ms 推送周期 |
 | 20004 重连间隔 | 2 s | 链路断开后 |
 | configure 等首帧 | 2000 ms | |
 | `ServoJ` 调用超时 | 100 ms | |
@@ -382,6 +393,7 @@ stateDiagram-v2
 | `MoveGripper` 的 `max_time` | 30000 ms | 也是夹爪运动的超时 |
 | 夹爪完成判定的稳定时间 | 300 ms | |
 | `ActGripper` 等激活 | 3 s | |
+| 激活时等故障清除 | 1 s | `ResetAllError` 之后 |
 | 夹爪目标定时器 | 20 ms | |
 | `~/status` 检查周期 | 100 ms | 变化即发，否则 1 Hz |
 
@@ -389,15 +401,15 @@ stateDiagram-v2
 
 单台机械臂；`<ns>` 是 launch 的 `namespace`，`<p>` 是 `tf_prefix`。多机靠命名空间与 `tf_prefix` 隔离。
 
-launch `fr_control.launch.py` 参数不变：`model`（默认 `fairino5_v6`）、`tf_prefix`、`namespace`、`use_mock_hardware`（默认 true）、
+launch `fr_control.launch.py` 参数不变（去掉 `activate_hardware`，D17）：`model`（默认 `fairino5_v6`）、`tf_prefix`、`namespace`、`use_mock_hardware`（默认 true）、
 `initial_positions_file`、`use_world_tf`、`world_origin_xyz`、`world_origin_quat`、`launch_rviz`、`ip`、`cmd_t_ms`（默认 8；
 controller_manager 以 1000 / `cmd_t_ms` Hz 运行）、`rt_priority`（0 关；>0 时普通指令线程用 `SCHED_FIFO`，没有权限则告警照常运行）、
 `allow_unverified_version`、`allow_unknown_model`、`fk_check`、`fk_position_tolerance_mm`（默认 10）、`fk_angle_tolerance_deg`（默认 1）、
-`activate_hardware`（默认 true）、`mock_gpio_commands`、`gripper`（`none` / `pgi140`）、`gripper_index`（默认 1）。
+`mock_gpio_commands`、`gripper`（`none` / `pgi140`）、`gripper_index`（默认 1）。
 `<hardware>` 参数可随实现调整（xacro 在本包内）。
 
-启动顺序（真机）：硬件先停在 Inactive，launch 显式激活；激活命令结束后启动 JTC 的 spawner（不论激活成败，激活失败时 JTC
-无法激活）。激活失败只是一条错误日志，进程与服务仍在线。mock 直接全部启动。
+启动顺序（真机）：硬件停在 Inactive，JTC 以未激活状态加载。操作者激活硬件（激活时复位，D17），再激活 JTC。激活失败只是一条错误日志，
+进程与服务仍在线。mock 直接全部启动。
 
 ros2_control 接口（mock 与真机同名）：
 
@@ -408,11 +420,9 @@ ros2_control 接口（mock 与真机同名）：
 | `<p>speed_scaling/speed_scaling_factor`（状态） | 1.0；夹爪忙时 0.0 | 恒 1.0；同上 |
 | `<p>left_finger_joint`（`gripper:=pgi140`）：状态 `position`（m，单侧行程 0–0.04）、`velocity`（恒 0） | 插件 | 另有命令 `position`、`max_effort` |
 
-插件节点 `<ns>/<p>fr_robot_hw`（挂在 controller_manager 的执行器上，硬件任何生命周期状态下都在）。`~/reset_error`、
+插件节点 `<ns>/<p>fr_robot_hw`（挂在 controller_manager 的执行器上，硬件任何生命周期状态下都在）。
 `~/gripper/activate`、夹爪 action、`~/status` 定时器各在一个独立的 MutuallyExclusive 回调组：
 
-- `~/reset_error`（`std_srvs/Trigger`）：未 configure、通信故障、急停时拒绝；否则请普通指令线程在 Idle 时发 `ResetAllError`
-  （无故障时也照发，无害）
 - `~/gripper/activate`（`std_srvs/Trigger`，有夹爪时）：已激活、夹爪忙、机器人故障、保护停止、机械臂在动（任一关节 > 0.5°/s
   或普通指令线程不在 Idle）、未 configure、无新鲜状态帧时拒绝；夹爪故障不拒绝（激活就是清除夹爪故障的办法）。否则激活并等
   状态帧报激活且无故障，最多 3 s；期间机械臂保持不动
@@ -469,8 +479,8 @@ configure 与 activate 时的检查：控制箱型号必须对应 launch 的 `mo
 4. 取得 jazzy JTC 源码，回答“JTC 配置”的待确认项，结论写回本文；`config/controllers.yaml` 加 `open_loop_control: true`，按结论调整
    `constraints`
 5. 驱动子代理：线程、三缓、状态机、插件、ROS 接口；对假控制器的测试。新依赖 `kdl_parser`，需重建开发镜像
-6. 真机：伺服轨迹、取消、故障与复位、急停、夹爪。控制箱地址取 `$FR_ROBOT_IP`；访问经 `flock /tmp/fr_robot_<ip>.lock`；
-   运动前确认有人在急停旁与允许的运动范围；夹爪指令与复位只由操作者发起
+6. 真机：伺服轨迹、取消、故障与激活时复位、急停、夹爪。控制箱地址取 `$FR_ROBOT_IP`；访问经 `flock /tmp/fr_robot_<ip>.lock`；
+   运动前确认有人在急停旁与允许的运动范围；夹爪指令与激活（含复位）只由操作者发起
 7. 删除旧库中被替换的代码；README、`docs/architecture.md`、`docs/fault_handling.md`、`AGENTS.md` 的文档地图改写
 
 ## 不在范围
