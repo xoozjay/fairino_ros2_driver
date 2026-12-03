@@ -247,12 +247,17 @@ TEST_F(DriverGripperAndStatusTest, GripperMoveSuccessStallPreemptionCancelAndPro
 
   std::atomic<bool> rt_run{true};
   std::atomic<bool> move_arm{false};
+  std::atomic<bool> jitter_arm{false};
   std::thread rt_thread([&]() {
     double pos = 0.0;
+    int n = 0;
     while (rt_run.load()) {
       if (move_arm.load()) {
         pos += 0.5 * kDegToRad;
         rig.setCmd("shoulder_pan_joint/position", pos);
+      } else if (jitter_arm.load()) {
+        // what the trajectory controller does when it accepts a goal at speed_scaling 0
+        rig.setCmd("shoulder_pan_joint/position", pos + ((n++ % 2) ? 1e-6 : 0.0) * kDegToRad);
       }
       rig.cycle();
       std::this_thread::sleep_for(8ms);
@@ -364,6 +369,12 @@ TEST_F(DriverGripperAndStatusTest, GripperMoveSuccessStallPreemptionCancelAndPro
     auto res_c = ac->async_get_result(gh_c);
     ASSERT_EQ(res_c.wait_for(2s), std::future_status::ready);
     EXPECT_EQ(res_c.get().code, rclcpp_action::ResultCode::CANCELED);
+
+    // Float noise of the command while the gripper moves is not an arm motion.
+    jitter_arm.store(true);
+    std::this_thread::sleep_for(100ms);
+    jitter_arm.store(false);
+    EXPECT_DOUBLE_EQ(rig.getState("fr_status/fault_class"), 0.0);
 
     move_arm.store(true);
     ASSERT_TRUE(waitUntil([&]() { return rig.getState("fr_status/fault_class") == 1.0; }));

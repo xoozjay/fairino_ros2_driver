@@ -18,7 +18,9 @@ namespace
 {
 constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
-constexpr double kPointChangeEpsDeg = 1e-9;
+// A point counts as changed above this: well above the float noise of the trajectory controller (a new
+// goal accepted at speed_scaling 0 repeats the last command within ~1e-6 deg), far below any real motion.
+constexpr double kPointChangeEpsDeg = 1e-4;
 constexpr double kArmStationaryThresholdDegS = 0.5;
 constexpr double kGripperMaxForceN = 140.0;
 
