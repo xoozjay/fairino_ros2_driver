@@ -9,7 +9,7 @@
 1. **mock**：`use_mock_hardware:=true`（默认），`mock_components/GenericSystem`。
    `joint_state_broadcaster` + `joint_trajectory_controller` 完整可用。
 2. **真机 / 仿真器**：`use_mock_hardware:=false`，硬件插件 `fr_robot_driver/FrRobotHardwareInterface`
-   （依赖 `fr_client_library`，控制箱软件版本 3.8.3、3.8.4；3.8.3 仿真器已验证）。
+   （依赖 `fr_client_library`，控制箱软件版本 3.8.3、3.8.4；3.8.3 仿真器与 3.8.4.2 真机已验证，见“验证”）。
 
 两条管线暴露同样的 ros2_control 接口，上层不必区分。
 
@@ -63,7 +63,7 @@ ros2 control set_controller_state joint_trajectory_controller active
 ```
 
 激活拒绝的情形：无新鲜状态帧、状态帧报急停、复位后故障仍在（含未使能）、法兰核对失败、上一次停用的收尾
-或夹爪运动未结束。拒绝只是一条错误日志，进程与服务仍在线。
+或夹爪运动 3 s 内没有结束（等待期间 `read()` 被跳过，`/joint_states` 不更新）。拒绝只是一条错误日志，进程与服务仍在线。
 
 **停下**：停用 JTC。它把命令留在最后一个点，机械臂停在那里，不回跳：
 
@@ -101,8 +101,9 @@ ros2_control 接口（mock 与真机同名）：
     `link`、`servo_stream`（off / streaming / paused）、`arm_commands`；有夹爪时 `gripper_active`、`gripper_fault`、
     `gripper_motion_done`、`gripper_position_source`、`gripper_busy`、`gripper_command_failures`；然后 `servo_queue_len`、
     有夹爪时 `gripper_position`（%）、`last_frame_age_ms`、`since`、`previous`。没有新鲜状态帧时，来自状态帧的值为 `unknown`
-  - 20004 状态流从进程启动起一直连着，所以 cleanup 之后 `~/status` 仍显示控制箱自报的状态；`joint_state_broadcaster`
-    此时发布的是冻结的值，以 `~/status` 为准
+  - 20004 状态流从进程启动起一直连着，所以 cleanup、链路断开之后 `~/status` 仍显示控制箱自报的状态。此时以 `~/status` 为准：
+    cleanup 之后 `joint_state_broadcaster` 发布的是冻结的值；链路断开（`read()` 出错）时 controller_manager 连
+    `joint_state_broadcaster` 一起停用，`/joint_states`、`/dynamic_joint_states` 停发，`fault_class` 接口停在出错前的值
 - `~/gripper/activate`、`<ns>/gripper_controller/gripper_cmd`：见下节
 
 ## 夹爪（大寰 PGI-140）
@@ -151,8 +152,8 @@ ros2 service call /<ns>/<tf_prefix>fr_robot_hw/gripper/activate std_srvs/srv/Tri
 |---|---|---|
 | 机器人故障（故障码、碰撞、安全停止、掉使能、拖动示教） | 停发，硬件 → Inactive，controller_manager 停用 JTC | 排除原因 → 激活硬件（激活时复位）→ 激活 JTC |
 | 保护停止（夹爪运动期间机械臂命令变化；点位队列满） | 同上；控制箱没见到那条命令 | 激活硬件 → 激活 JTC |
-| 急停（本硬件：控制箱断电） | 先是链路中断（硬件 → Unconfigured）；控制箱自行上电后报 `main_code=1 sub_code=149` | 断电重启控制箱 → configure → 激活 |
-| 链路中断（状态帧超时） | 硬件 → Unconfigured，关闭 20003、8080；20004 每 2 s 只读重连 | 控制箱在线后 configure → 激活 |
+| 急停（本硬件：控制箱断电） | 先是链路中断（硬件 → Unconfigured）；控制箱自行上电后报 `main_code=1 sub_code=149`，不断电重启则激活失败 | 断电重启控制箱 → configure → 激活 `joint_state_broadcaster` → 激活硬件 → 激活 JTC |
+| 链路中断（状态帧超时） | 硬件 → Unconfigured，关闭 20003、8080；controller_manager 停用 `joint_state_broadcaster` 与 JTC；20004 每 2 s 只读重连 | 控制箱在线后 configure → 激活 `joint_state_broadcaster` → 激活硬件 → 激活 JTC |
 
 链路中断的判定：超过 max(3 × 推送周期, 100 ms) 没有状态帧；推送周期 configure 时读取，驱动不修改。
 
@@ -166,7 +167,13 @@ mock 与真机分支用同一组检查：
 
 真机分支另查：`fr_status/fault_class` 为 0；`ros2 topic echo /<ns>/<tf_prefix>fr_robot_hw/status --once` 为 OK、`link: up`；
 停用 JTC 后机械臂停在原处；停用硬件 → 激活硬件 → 激活 JTC 后能再动。
-3.8.3 仿真器已验证（2026-12-02）：启动、激活、轨迹、抢占、运动中停用、cleanup → configure 循环。
+已验证：
+
+- 3.8.3 仿真器（2026-12-02）：启动、激活、轨迹、抢占、运动中停用、cleanup → configure 循环
+- 3.8.4.2 真机 FR5 V5.0（2026-12-03，只动 J6）：同上，另有停用 JTC 停在原处、J6 ±45° 连续往返 240 s（跟随滞后 138–141 ms、
+  固件队列 ≤ 1）
+- 3.8.4.2 真机 FR5 V6.0 + PGI-140（2026-12-03，操作者协助）：夹爪激活、开合、夹住（`stalled`）、抢占、与机械臂互斥、取消；
+  拖动示教判为机器人故障并经激活恢复；拔网线与急停（静止、运动中）的链路中断、1/149、断电重启后恢复
 
 ## 双机工作台 demo
 

@@ -10,6 +10,7 @@
 |---|---|---|
 | `write()` 返回 `DEACTIVATE` | 组件 → **Inactive**；占用其命令接口的控制器被停用（`defaults.deactivate_controllers_on_hardware_self_deactivate`，默认 true） | `resource_manager.cpp:2613`、`controller_manager.cpp:3636` |
 | `read()`/`write()` 返回 `ERROR` | 调 `on_error()`：SUCCESS → **Unconfigured**，FAILURE → Finalized；接口全部不可用 | `resource_manager.cpp:2507/2605`、`hardware_component.cpp:241` |
+| `read()` 出错后的控制器 | controller_manager 停用所有用到该组件接口的控制器，**包括 `joint_state_broadcaster`**，不会自动重新激活 | `controller_manager.cpp:3282` |
 | `read()` 返回 `DEACTIVATE` | 等同 `ERROR`：机器人故障不能在 `read()` 里返回 `DEACTIVATE` | `resource_manager.cpp:2505` |
 | Inactive 组件 | 仍调用 `read()`、状态接口仍可用，不调用 `write()`：状态照常发布，运动指令从机制上停发 | `hardware_component.cpp:380/420` |
 | 生命周期回调与 `read()`/`write()` | 不并发：组件锁 `component_mutex_`，`read()`/`write()` 抢不到锁就跳过本周期 | `resource_manager.cpp:2440/2541` |
@@ -79,9 +80,10 @@ stateDiagram-v2
 
 激活即以实际关节位置开始新的伺服会话（命令 := 实际位置），之后的轨迹从实际位置起步。
 
-**急停**：断电重启控制箱 → configure（`set_hardware_component_state <tf_prefix>fr_robot inactive`）→ 激活硬件 → 激活 JTC。
+**急停**：断电重启控制箱 → configure（`set_hardware_component_state <tf_prefix>fr_robot inactive`）→ 激活 `joint_state_broadcaster`
+（`ros2 control set_controller_state joint_state_broadcaster active`，链路断开时被停用了）→ 激活硬件 → 激活 JTC。
 
-**通信故障**：确认控制箱在线（`~/status` 的 `link: up`）→ configure → 激活硬件 → 激活 JTC。驱动在 Unconfigured 期间只读重连
+**通信故障**：确认控制箱在线（`~/status` 的 `link: up`）→ configure → 激活 `joint_state_broadcaster` → 激活硬件 → 激活 JTC。驱动在 Unconfigured 期间只读重连
 20004，不连 20003、8080，不发任何指令。
 
 ## 五、停下与停用
@@ -95,8 +97,8 @@ stateDiagram-v2
 ## 六、状态上报
 
 - **`fault_class` 状态接口**：经 `joint_state_broadcaster` 发布在 `dynamic_joint_states`，供在 ros2_control 内部做判断的控制器
-  使用。硬件 Inactive 时照常更新；Unconfigured 后不再调用 `read()`，cleanup 之后 broadcaster 继续发布冻结的值
-  （2026-12-02 仿真器所见），以 `~/status` 为准
+  使用。硬件 Inactive 时照常更新；Unconfigured 后不再调用 `read()`：cleanup 之后 broadcaster 继续发布冻结的值（2026-12-02
+  仿真器所见）；链路断开时 broadcaster 被一起停用，`/joint_states` 与 `fault_class` 都停发（2026-12-03 真机所见）。以 `~/status` 为准
 - **`~/status` 话题**：插件节点 `<ns>/<tf_prefix>fr_robot_hw` 发布，硬件任何生命周期状态下都在；由节点上的定时器（非实时线程，
   100 ms 检查，状态变化时立即发，否则 1 Hz）发布，`read()`/`write()` 不发布。链路断开时报
   `link down (possible controller power off)`，不断言是网络故障。字段见 `fr_robot_driver/README.md`“接口”一节

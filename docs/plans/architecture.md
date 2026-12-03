@@ -369,8 +369,9 @@ jazzy 的 JTC（4.43.1）中 `open_loop_control` 已弃用，改用 `interpolate
   照常发布关节与 `fault_class`
 - `write()` 返回 `DEACTIVATE` 时，controller_manager 停用占用该硬件命令接口的控制器，即 JTC（参数
   `defaults.deactivate_controllers_on_hardware_self_deactivate`，jazzy 默认 true，`controller_manager.cpp` 3636 行）；旧轨迹不会继续
-- `ERROR` 或 cleanup（Unconfigured）后不再调用 `read()`；`joint_state_broadcaster` 仍按原频率发布冻结的关节值与 `fault_class`，
-  以 `~/status` 为准
+- `ERROR` 或 cleanup（Unconfigured）后不再调用 `read()`。cleanup 之后 `joint_state_broadcaster` 仍按原频率发布冻结的关节值与
+  `fault_class`；`read()` 出错时 controller_manager 连它一起停用（2026-12-03 真机），恢复时须重新激活。
+  两种情况都以 `~/status` 为准
 
 ### 参数与常量
 
