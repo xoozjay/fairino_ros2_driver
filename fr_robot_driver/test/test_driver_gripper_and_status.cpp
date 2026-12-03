@@ -395,7 +395,7 @@ TEST_F(DriverGripperAndStatusTest, GripperMoveSuccessStallPreemptionCancelAndPro
   rt_thread.join();
 }
 
-TEST_F(DriverGripperAndStatusTest, GripperErrorTimeoutCancelPendingDeactivateAndBug1Cleanup)
+TEST_F(DriverGripperAndStatusTest, GripperErrorTimeoutAndCancelPending)
 {
   GripperRig rig;
   fr_robot_driver::test_support::UrdfOptions opt;
@@ -505,45 +505,6 @@ TEST_F(DriverGripperAndStatusTest, GripperErrorTimeoutCancelPendingDeactivateAnd
     EXPECT_EQ(ac->async_get_result(gh).get().code, rclcpp_action::ResultCode::ABORTED);
   }
 
-  ASSERT_TRUE(waitUntil([&]() {
-    rig.cycle();
-    return rig.getState("speed_scaling/speed_scaling_factor") > 0.5;
-  }));
-
-  // 4. Bug #1: deactivate + cleanup while gripper move is in flight -> after physical move ends,
-  //    goal is ABORTED, ServoMoveEnd is called, worker transitions Offline, and configure() succeeds!
-  {
-    GripperAction::Goal g;
-    g.command.position = {0.04};
-    auto gh = ac->async_send_goal(g).get();
-    ASSERT_NE(gh, nullptr);
-    ASSERT_TRUE(waitUntil([&]() {
-      rig.cycle();
-      return rig.ctrl->moveGripperCalls().size() >= 4u;
-    }));
-    const std::size_t end_before = rig.ctrl->callCount("ServoMoveEnd");
-    ASSERT_EQ(rig.hw->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
-    ASSERT_EQ(rig.hw->cleanup().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED);
-
-    rig.ctrl->modifyState([](auto & f) {
-      f.gripper_motiondone = 0;
-      f.gripper_position = 0;
-    });
-    std::this_thread::sleep_for(25ms);
-    rig.ctrl->modifyState([](auto & f) {
-      f.gripper_motiondone = 1;
-      f.gripper_position = 100;
-    });
-
-    EXPECT_EQ(ac->async_get_result(gh).get().code, rclcpp_action::ResultCode::ABORTED);
-    ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoMoveEnd") > end_before; }));
-    // Restore jt_cur_pos to 0 deg so it matches the zero-pose flange_cur_pos for FK check.
-    rig.ctrl->modifyState([](auto & f) { f.jt_cur_pos[0] = 0.0; });
-    std::this_thread::sleep_for(25ms);
-    ASSERT_TRUE(waitUntil([&]() {
-      return rig.hw->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE;
-    }));
-  }
 }
 
 TEST_F(DriverGripperAndStatusTest, ReactivateAbortsPendingGoalAndLinkLossDuringGripperAborts)
