@@ -51,7 +51,7 @@ bool StatusReporter::evaluate(
     if (in.hw_state == HardwareState::Unconfigured || in.hw_state == HardwareState::Finalized) {
       fault_class = classifyRobotFault(in.snap.raw);
     } else {
-      fault_class = classifyFault(in.snap, in.expected_link_loss_count, in.protective_stop);
+      fault_class = classifyFault(in.snap, in.expected_link_loss_count, in.protective_stop != ProtectiveStop::None);
     }
     if (fault_class == 3) {
       level = DiagnosticStatus::ERROR;
@@ -62,11 +62,11 @@ bool StatusReporter::evaluate(
     } else if (fault_class == 1) {
       level = DiagnosticStatus::ERROR;
       std::string detail = describeRobotFault(in.snap.raw);
-      if (in.protective_stop) {
+      if (in.protective_stop != ProtectiveStop::None) {
         if (!detail.empty()) {
           detail += ", ";
         }
-        detail += "protective_stop (arm command changed while gripper busy)";
+        detail += std::string("protective_stop (") + toString(in.protective_stop) + ")";
       }
       message = "robot fault: " + detail;
     } else if (in.hw_state == HardwareState::Unconfigured) {

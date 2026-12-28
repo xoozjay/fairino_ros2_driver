@@ -27,6 +27,16 @@ const char * toString(GripperPositionSource s)
   return "unknown_not_active";
 }
 
+const char * toString(ProtectiveStop s)
+{
+  switch (s) {
+    case ProtectiveStop::None:                  return "none";
+    case ProtectiveStop::ArmMovedDuringGripper: return "arm command changed while gripper busy";
+    case ProtectiveStop::PointQueueFull:        return "point queue full, ServoJ too slow";
+  }
+  return "none";
+}
+
 bool isGripperActive(const fr_client_library::RobotState & raw, int gripper_index)
 {
   if (gripper_index < 1 || gripper_index > 16) {

@@ -383,7 +383,7 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_configure(
 
   expected_link_loss_count_.store(
     cmd_worker_->configuredLinkLossCount(), std::memory_order_release);
-  protective_stop_.store(false, std::memory_order_release);
+  protective_stop_.store(ProtectiveStop::None, std::memory_order_release);
   hw_state_.store(HardwareState::Inactive, std::memory_order_release);
   return CallbackReturn::SUCCESS;
 }
@@ -479,7 +479,7 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_activate(
     std::ignore = set_state(joint_pos_state_[i], q_rad, true);
     std::ignore = set_state(joint_vel_state_[i], snap.raw.qd_deg_s[i] * kDegToRad, true);
   }
-  protective_stop_.store(false, std::memory_order_release);
+  protective_stop_.store(ProtectiveStop::None, std::memory_order_release);
   write_tick_ = 0;
   rt_zero_scaled_gen_ = 0;
 
@@ -517,7 +517,7 @@ FrRobotHardwareInterface::return_type FrRobotHardwareInterface::read(
 {
   const StateSnapshot & snap = state_receiver_->readRt();
   const uint64_t expected_losses = expected_link_loss_count_.load(std::memory_order_acquire);
-  const bool pstop = protective_stop_.load(std::memory_order_acquire);
+  const bool pstop = protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None;
   const int fc = classifyFault(snap, expected_losses, pstop);
 
   std::ignore = set_state(fault_class_state_, static_cast<double>(fc), false);
@@ -556,7 +556,7 @@ FrRobotHardwareInterface::return_type FrRobotHardwareInterface::write(
   const StateSnapshot & snap = state_receiver_->readRt();
   const int fc = classifyFault(
     snap, expected_link_loss_count_.load(std::memory_order_acquire),
-    protective_stop_.load(std::memory_order_acquire));
+    protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None);
   if (fc != 0 || cmd_worker_->sessionFaultStopped()) {
     cmd_worker_->notifyFault();
     return return_type::DEACTIVATE;
@@ -576,7 +576,7 @@ FrRobotHardwareInterface::return_type FrRobotHardwareInterface::write(
   const auto gate = cmd_worker_->gripperGate();
   if (gate == CommandWorker::GripperGate::Confirmed) {
     if (changed) {
-      protective_stop_.store(true, std::memory_order_release);
+      protective_stop_.store(ProtectiveStop::ArmMovedDuringGripper, std::memory_order_release);
       std::ignore = set_state(fault_class_state_, 1.0, false);
       cmd_worker_->notifyProtectiveStop();
       return return_type::DEACTIVATE;
@@ -602,7 +602,7 @@ FrRobotHardwareInterface::return_type FrRobotHardwareInterface::write(
 
   if (changed || !pause_when_idle_) {
     if (!cmd_worker_->pushPoint(q_deg, changed)) {
-      protective_stop_.store(true, std::memory_order_release);
+      protective_stop_.store(ProtectiveStop::PointQueueFull, std::memory_order_release);
       std::ignore = set_state(fault_class_state_, 1.0, false);
       cmd_worker_->notifyProtectiveStop();
       return return_type::DEACTIVATE;
@@ -643,7 +643,7 @@ void FrRobotHardwareInterface::handleGripperActivate(
     return;
   }
 
-  if (protective_stop_.load(std::memory_order_acquire)) {
+  if (protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None) {
     res->success = false;
     res->message = "protective stop active";
     return;
@@ -692,7 +692,7 @@ rclcpp_action::GoalResponse FrRobotHardwareInterface::handleGripperGoal(
   const StateSnapshot snap = state_receiver_->readExec();
   const int fc = classifyFault(
     snap, expected_link_loss_count_.load(std::memory_order_acquire),
-    protective_stop_.load(std::memory_order_acquire));
+    protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None);
   if (fc != 0 || !isGripperActive(snap.raw, gripper_index_) || snap.raw.gripper_fault != 0) {
     RCLCPP_WARN(get_logger(), "Gripper goal rejected: gripper unavailable (fc=%d)", fc);
     return rclcpp_action::GoalResponse::REJECT;
@@ -745,7 +745,7 @@ void FrRobotHardwareInterface::gripperTimerCallback()
   const HardwareState hs = hw_state_.load(std::memory_order_acquire);
   const int fc = classifyFault(
     snap, expected_link_loss_count_.load(std::memory_order_acquire),
-    protective_stop_.load(std::memory_order_acquire));
+    protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None);
 
   if (hs != HardwareState::Active || fc != 0 ||
       !isGripperActive(snap.raw, gripper_index_) || snap.raw.gripper_fault != 0)

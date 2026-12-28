@@ -24,7 +24,7 @@ public:
     HardwareState hw_state = HardwareState::Unconfigured;
     CommandWorker::State cmd_state = CommandWorker::State::Offline;
     bool gripper_busy = false;
-    bool protective_stop = false;
+    ProtectiveStop protective_stop = ProtectiveStop::None;
     uint64_t expected_link_loss_count = 0;
     uint64_t gripper_command_failures = 0;
     std::chrono::steady_clock::time_point now_steady{};

@@ -31,6 +31,15 @@ enum class GripperPositionSource : uint8_t
 
 const char * toString(GripperPositionSource s);
 
+enum class ProtectiveStop : uint8_t
+{
+  None = 0,
+  ArmMovedDuringGripper,
+  PointQueueFull,
+};
+
+const char * toString(ProtectiveStop s);
+
 struct StateSnapshot
 {
   bool link_up = false;

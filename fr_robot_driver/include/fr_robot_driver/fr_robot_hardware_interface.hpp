@@ -120,7 +120,7 @@ private:
 
   std::atomic<HardwareState> hw_state_{HardwareState::Unconfigured};
   std::atomic<uint64_t> expected_link_loss_count_{0};
-  std::atomic<bool> protective_stop_{false};
+  std::atomic<ProtectiveStop> protective_stop_{ProtectiveStop::None};
 
   // RT-thread-only state (read() / write() / on_activate()):
   uint64_t rt_zero_scaled_gen_ = 0;

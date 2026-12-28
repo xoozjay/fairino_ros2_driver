@@ -253,3 +253,26 @@ TEST(StatusReporterTest, UnknownValuesCadenceAndReconnectWhileUnconfigured)
   EXPECT_EQ(findValue(msg, "link"), "up");
   EXPECT_NE(findValue(msg, "previous").find("link down"), std::string::npos);
 }
+
+TEST(StatusReporterTest, NamesTheCauseOfAProtectiveStop)
+{
+  StatusReporter::Input in;
+  in.hw_state = HardwareState::Inactive;
+  in.snap.link_up = true;
+  in.snap.ever_received = true;
+  in.snap.raw.robot_enable_state = 1;
+  in.now_steady = std::chrono::steady_clock::now();
+  in.now_utc = std::chrono::system_clock::now();
+
+  StatusReporter reporter("fr_robot", "127.0.0.1", true, 1);
+  diagnostic_msgs::msg::DiagnosticStatus msg;
+  in.protective_stop = ProtectiveStop::PointQueueFull;
+  ASSERT_TRUE(reporter.evaluate(in, msg));
+  EXPECT_EQ(findValue(msg, "fault_class"), "1");
+  EXPECT_NE(msg.message.find("point queue full"), std::string::npos);
+  EXPECT_EQ(msg.message.find("gripper"), std::string::npos);
+
+  in.protective_stop = ProtectiveStop::ArmMovedDuringGripper;
+  ASSERT_TRUE(reporter.evaluate(in, msg));
+  EXPECT_NE(msg.message.find("gripper busy"), std::string::npos);
+}
