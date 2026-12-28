@@ -203,7 +203,7 @@ def generate_launch_description():
         DeclareLaunchArgument('cmd_t_ms', default_value='8',
                               description='ServoJ cmdT in whole ms; the controller manager runs at 1000/cmd_t_ms Hz'),
         DeclareLaunchArgument('rt_priority', default_value='0',
-                              description='SCHED_FIFO priority (1-99) of the servo sender thread; 0 = off'),
+                              description='SCHED_FIFO priority (1-99) of the ServoJ and STOP threads; 0 = off'),
         DeclareLaunchArgument('allow_unverified_version', default_value='false'),
         DeclareLaunchArgument('allow_unknown_model', default_value='false',
                               description='run with a controller model that has no kinematics here'),

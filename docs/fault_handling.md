@@ -61,7 +61,8 @@ stateDiagram-v2
 ```
 
 - `on_deactivate`、`on_error` 可能在实时线程上同步调用（`write()`/`read()` 返回 `DEACTIVATE`/`ERROR` 时）：只置标志、唤醒
-  普通指令线程，网络部分由后者完成。无故障的主动停用会发 8080 `STOP` 清空固件运动队列，再 `ServoMoveEnd`；有故障时固件
+  普通指令线程，网络部分由后者完成。无故障的主动停用会发两次 8080 `STOP` 清空固件运动队列（立即一次，在途的
+  `ServoJ` 返回后再一次），再 `ServoMoveEnd`；有故障时固件
   已自己停下，只 `ServoMoveEnd`
 - `on_error` 返回 SUCCESS（否则组件进入 Finalized）
 - 启动时 configure 失败，controller_manager 直接退出（快速失败，原因看 launch 日志）；之后由操作者发起的 configure 失败，

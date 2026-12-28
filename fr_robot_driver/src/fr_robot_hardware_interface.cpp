@@ -280,7 +280,8 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_init(
       cmd_worker_->wake();
     }
   });
-  instant_worker_ = std::make_unique<InstantWorker>(ip_, instant_port_);
+  instant_worker_ = std::make_unique<InstantWorker>(
+    ip_, instant_port_, std::chrono::milliseconds(stop_timeout_ms_), rt_priority_, get_logger());
 
   CommandWorker::Options cw_opts;
   cw_opts.ip = ip_;
@@ -298,7 +299,6 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_init(
   cw_opts.configure_first_frame_ms = configure_first_frame_ms_;
   cw_opts.servoj_timeout_ms = servoj_timeout_ms_;
   cw_opts.rpc_timeout_ms = rpc_timeout_ms_;
-  cw_opts.stop_timeout_ms = stop_timeout_ms_;
   cw_opts.cmd_t_cooldown_ms = cmd_t_cooldown_ms_;
   cw_opts.move_gripper_timeout_ms = move_gripper_timeout_ms_;
   cw_opts.gripper_stable_ms = gripper_stable_ms_;
@@ -406,6 +406,7 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_shutdown(
   const StateSnapshot snap = state_receiver_->readExec();
   gripper_slot_->abortAllImmediately(snap.gripper_opening_m);
   cmd_worker_->requestCleanup();
+  stopStreamUnlessFaulted();
   std::ignore = cmd_worker_->waitForOffline(std::chrono::milliseconds(500));
   return CallbackReturn::SUCCESS;
 }
@@ -501,7 +502,18 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_deactivate
   hw_state_.store(HardwareState::Inactive, std::memory_order_release);
   cmd_worker_->clearSessionFaultStop();
   cmd_worker_->requestDeactivate();
+  stopStreamUnlessFaulted();
   return CallbackReturn::SUCCESS;
+}
+
+void FrRobotHardwareInterface::stopStreamUnlessFaulted()
+{
+  // readRt(): lifecycle callbacks and read()/write() never run concurrently (component mutex).
+  const int fault = classifyFault(
+    state_receiver_->readRt(), expected_link_loss_count_.load(std::memory_order_acquire), false);
+  if (fault == 0) {
+    cmd_worker_->stopStreamNow();
+  }
 }
 
 FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_error(

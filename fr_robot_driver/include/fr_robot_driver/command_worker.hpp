@@ -73,7 +73,6 @@ public:
     int configure_first_frame_ms = 2000;
     int servoj_timeout_ms = 100;
     int rpc_timeout_ms = 1000;
-    int stop_timeout_ms = 1000;
     int cmd_t_cooldown_ms = 200;
     int move_gripper_timeout_ms = 30000;
     int gripper_stable_ms = 300;
@@ -126,6 +125,11 @@ public:
   RequestResult resetAllError(std::chrono::milliseconds timeout);
   RequestResult servoMoveStart(std::chrono::milliseconds timeout);
   RequestResult activateGripper(std::chrono::milliseconds timeout);
+
+  // RT-safe: sends STOP on TCP 8080 at once if ServoJ is streaming, without waiting for the ServoJ
+  // in flight. That ServoJ can still reach the controller after the STOP, so Stopping sends a second
+  // STOP once it has returned. Request the stop first, so that no further point follows.
+  void stopStreamNow();
 
   // RT-safe / async signals.
   void requestDeactivate();
@@ -228,6 +232,8 @@ private:
   std::atomic<bool> cleanup_requested_{false};
   std::atomic<bool> protective_stop_{false};
   std::atomic<bool> session_fault_stop_{false};
+  std::atomic<bool> streaming_unstopped_{false};  // Streaming, and no immediate STOP sent yet
+  std::atomic<bool> immediate_stop_sent_{false};  // Stopping owes the second STOP
   std::atomic<uint64_t> configured_link_loss_count_{0};
   std::atomic<uint64_t> gripper_command_failures_{0};
 

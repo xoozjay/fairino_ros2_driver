@@ -166,7 +166,7 @@ TCP
 | 执行器线程（controller_manager 的多线程执行器，可能多个线程） | 生命周期回调；服务与 action 回调；`~/status` 定时器。网络请求作为请求交给普通指令线程，带超时等结果 | 只在非实时回调里等 | 无 |
 | 状态帧线程 | 收 20004、解析、写各读者的三缓；超时写入“链路断开”；每帧唤醒普通指令线程 | 只在 socket 上等 | 20004 |
 | 普通指令线程 | 指令状态机：伺服、夹爪、复位与查询，全部 XML-RPC 从这里发 | 每次调用等应答 | 20003 |
-| 即时指令线程 | 应普通指令线程的要求发 `STOP` | 等回执 | 8080 |
+| 即时指令线程 | 停用或保护停止时立即发 `STOP`，不等普通指令线程；再应其要求补发一次 | 等回执 | 8080 |
 
 规则：
 
@@ -297,7 +297,8 @@ stateDiagram-v2
 
 即时指令特殊情况启用。
 
-- 用途：Stopping 中清空固件运动队列
+- 用途：清空固件运动队列。双重保险（2026-12-28 维护者决定）：停用或保护停止时立即发，与在途的 `ServoJ` 并行；
+  在途的 `ServoJ` 返回后，Stopping 中再发一次
 - 发后等回执，超时只记日志
 - 同官方 SDK（`RPC()` 时连上，`CloseRPC()` 才关）：configure 时连上并一直持有，cleanup 或链路断开时关闭
 
@@ -403,7 +404,7 @@ launch 参数 `activate_hardware`（开机不再自动激活）。
 
 launch `fr_control.launch.py` 参数：`model`（默认 `fairino5_v6`）、`tf_prefix`、`namespace`、`use_mock_hardware`（默认 true）、
 `initial_positions_file`、`use_world_tf`、`world_origin_xyz`、`world_origin_quat`、`launch_rviz`、`ip`、`cmd_t_ms`（默认 8；
-controller_manager 以 1000 / `cmd_t_ms` Hz 运行）、`rt_priority`（0 关；>0 时普通指令线程用 `SCHED_FIFO`，没有权限则告警照常运行）、
+controller_manager 以 1000 / `cmd_t_ms` Hz 运行）、`rt_priority`（0 关；>0 时普通指令线程与即时指令线程用 `SCHED_FIFO`，没有权限则告警照常运行）、
 `allow_unverified_version`、`allow_unknown_model`、`fk_check`、`fk_position_tolerance_mm`（默认 10）、`fk_angle_tolerance_deg`（默认 1）、
 `mock_gpio_commands`、`gripper`（`none` / `pgi140`）、`gripper_index`（默认 1）。
 `<hardware>` 参数可随实现调整（xacro 在本包内）。

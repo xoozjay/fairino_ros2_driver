@@ -1,18 +1,16 @@
 #include "fr_robot_driver/command_worker.hpp"
 
-#include <pthread.h>
-#include <sched.h>
 #include <time.h>
 
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
-#include <cstring>
 #include <sstream>
 #include <utility>
 
 #include "fr_client_library/robot_model.hpp"
 #include "fr_client_library/software_version.hpp"
+#include "fr_robot_driver/thread_priority.hpp"
 #include "rclcpp/logging.hpp"
 
 namespace fr_robot_driver
@@ -108,6 +106,14 @@ void CommandWorker::abortGripperPendingFromRt()
   wake();
 }
 
+void CommandWorker::stopStreamNow()
+{
+  if (streaming_unstopped_.exchange(false, std::memory_order_acq_rel)) {
+    immediate_stop_sent_.store(true, std::memory_order_release);
+    instant_worker_.postStop();
+  }
+}
+
 void CommandWorker::requestDeactivate()
 {
   deactivate_requested_.store(true, std::memory_order_release);
@@ -123,6 +129,7 @@ void CommandWorker::requestCleanup()
 void CommandWorker::notifyProtectiveStop()
 {
   protective_stop_.store(true, std::memory_order_release);
+  stopStreamNow();
   wake();
 }
 
@@ -161,6 +168,7 @@ void CommandWorker::setState(State s)
     std::lock_guard<std::mutex> lock(state_mu_);
     state_.store(s, std::memory_order_release);
   }
+  streaming_unstopped_.store(s == State::Streaming, std::memory_order_release);
   state_cv_.notify_all();
 }
 
@@ -400,6 +408,7 @@ void CommandWorker::transitionToOffline(bool preserve_configure)
   cleanup_requested_.store(false, std::memory_order_release);
   protective_stop_.store(false, std::memory_order_release);
   stop_need_instant_stop_ = false;
+  immediate_stop_sent_.store(false, std::memory_order_release);
   has_shortened_ = false;
   last_logged_err_.clear();
 
@@ -587,7 +596,7 @@ void CommandWorker::handleConfigure(const std::shared_ptr<Request> & req)
     formatArray(cog_res.value.data(), 3).c_str(),
     formatArray(tcp_res.value.data(), 6).c_str());
 
-  if (!instant_worker_.connect(std::chrono::milliseconds(opts_.stop_timeout_ms))) {
+  if (!instant_worker_.connect()) {
     fail("failed to connect TCP 8080");
     return;
   }
@@ -829,7 +838,8 @@ void CommandWorker::handleMoveGripper(State return_state)
 
 void CommandWorker::handleStopping()
 {
-  const bool need_instant_stop = stop_need_instant_stop_;
+  const bool immediate_stop_sent = immediate_stop_sent_.exchange(false, std::memory_order_acq_rel);
+  const bool need_instant_stop = stop_need_instant_stop_ || immediate_stop_sent;
   stop_need_instant_stop_ = false;
 
   // Must clear point ring and unstarted requests BEFORE issuing STOP so queued
@@ -847,7 +857,7 @@ void CommandWorker::handleStopping()
   }
 
   if (need_instant_stop) {
-    const auto stop_st = instant_worker_.sendStop(std::chrono::milliseconds(opts_.stop_timeout_ms));
+    const auto stop_st = instant_worker_.sendStop();
     if (stop_st == fr_client_library::InstantStatus::Timeout) {
       RCLCPP_WARN(logger_, "8080 STOP timed out");
     } else if (stop_st == fr_client_library::InstantStatus::Disconnected) {
@@ -874,16 +884,7 @@ void CommandWorker::handleStopping()
 
 void CommandWorker::run()
 {
-  if (opts_.rt_priority > 0) {
-    struct sched_param sp {};
-    sp.sched_priority = opts_.rt_priority;
-    const int rc = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
-    if (rc != 0) {
-      RCLCPP_WARN(
-        logger_, "Failed to set SCHED_FIFO priority %d on CommandWorker: %s",
-        opts_.rt_priority, std::strerror(rc));
-    }
-  }
+  setFifoPriority(opts_.rt_priority, logger_, "CommandWorker");
 
   while (!stop_.load(std::memory_order_acquire)) {
     wake_pending_.store(false, std::memory_order_release);

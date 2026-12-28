@@ -42,7 +42,7 @@ ros2 launch fr_robot_driver dual_fr_cell.launch.py
 | `launch_rviz` | `false` | |
 | `ip` | `192.168.58.2` | 控制箱地址（仅真机） |
 | `cmd_t_ms` | `8` | `ServoJ` 的 cmdT（整毫秒）；controller_manager 以 1000 / `cmd_t_ms` Hz 运行 |
-| `rt_priority` | `0` | >0 时普通指令线程用 `SCHED_FIFO`；没有权限则告警照常运行 |
+| `rt_priority` | `0` | >0 时普通指令线程与即时指令线程用 `SCHED_FIFO`；没有权限则告警照常运行 |
 | `allow_unverified_version` | `false` | 放行白名单（3.8.3、3.8.4）之外的软件版本 |
 | `allow_unknown_model` | `false` | 放行型号表之外的控制箱型号 |
 | `fk_check`、`fk_position_tolerance_mm`、`fk_angle_tolerance_deg` | `true`、`10`、`1` | 法兰核对 |
@@ -238,7 +238,7 @@ include/ src/
   fr_robot_hardware_interface       插件：生命周期、read()/write()、ROS 接口（~/status、夹爪服务与 action）
   state_receiver                    状态帧线程（20004）与三份三缓
   command_worker                    普通指令线程（20003）：伺服、夹爪、请求的状态机
-  instant_worker                    即时指令线程（8080）：STOP
+  instant_worker                    即时指令线程（8080）：STOP，与 20003 并行
   gripper_slot                      夹爪目标单槽位
   state_snapshot                    状态快照、故障分级、夹爪开度推断
   status_reporter                   ~/status 的内容与发布节奏
