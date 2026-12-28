@@ -195,9 +195,11 @@ bool FrRobotHardwareInterface::validateInterfaces() const
         joint_state_interfaces_.find(jname + "/" + hardware_interface::HW_IF_POSITION) ==
         joint_state_interfaces_.end() ||
         joint_state_interfaces_.find(jname + "/" + hardware_interface::HW_IF_VELOCITY) ==
+        joint_state_interfaces_.end() ||
+        joint_state_interfaces_.find(jname + "/" + hardware_interface::HW_IF_EFFORT) ==
         joint_state_interfaces_.end())
     {
-      RCLCPP_ERROR(get_logger(), "Joint '%s' missing required position/velocity interfaces", jname.c_str());
+      RCLCPP_ERROR(get_logger(), "Joint '%s' missing required position/velocity/effort interfaces", jname.c_str());
       return false;
     }
   }
@@ -234,6 +236,8 @@ void FrRobotHardwareInterface::cacheInterfaceHandles()
       get_state_interface_handle(jname + "/" + hardware_interface::HW_IF_POSITION);
     joint_vel_state_[i] =
       get_state_interface_handle(jname + "/" + hardware_interface::HW_IF_VELOCITY);
+    joint_eff_state_[i] =
+      get_state_interface_handle(jname + "/" + hardware_interface::HW_IF_EFFORT);
     joint_pos_cmd_[i] =
       get_command_interface_handle(jname + "/" + hardware_interface::HW_IF_POSITION);
   }
@@ -479,6 +483,7 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_activate(
     std::ignore = set_command(joint_pos_cmd_[i], q_rad, true);
     std::ignore = set_state(joint_pos_state_[i], q_rad, true);
     std::ignore = set_state(joint_vel_state_[i], snap.raw.qd_deg_s[i] * kDegToRad, true);
+    std::ignore = set_state(joint_eff_state_[i], snap.raw.tau_nm[i], true);
   }
   protective_stop_.store(ProtectiveStop::None, std::memory_order_release);
   write_tick_ = 0;
@@ -541,6 +546,7 @@ FrRobotHardwareInterface::return_type FrRobotHardwareInterface::read(
   for (std::size_t i = 0; i < 6; ++i) {
     std::ignore = set_state(joint_pos_state_[i], snap.raw.q_deg[i] * kDegToRad, false);
     std::ignore = set_state(joint_vel_state_[i], snap.raw.qd_deg_s[i] * kDegToRad, false);
+    std::ignore = set_state(joint_eff_state_[i], snap.raw.tau_nm[i], false);
   }
 
   const bool busy = cmd_worker_->isGripperBusy();

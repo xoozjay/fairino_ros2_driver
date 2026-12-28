@@ -44,6 +44,7 @@ TEST(StateParserTest, ParsesExactDocumentedByteOffsets)
     writeLe<double>(frame, 16 + i * sizeof(double), 10.5 + i);
     writeLe<double>(frame, 112 + i * sizeof(double), 100.0 + i);
     writeLe<double>(frame, 160 + i * sizeof(double), -2.25 * (i + 1));
+    writeLe<double>(frame, 384 + i * sizeof(double), 3.5 * (i + 1));
   }
   writeLe<int32_t>(frame, 432, 3);
   writeLe<uint8_t>(frame, 549, 1);
@@ -71,6 +72,7 @@ TEST(StateParserTest, ParsesExactDocumentedByteOffsets)
     EXPECT_DOUBLE_EQ(st.q_deg[i], 10.5 + i);
     EXPECT_DOUBLE_EQ(st.flange_pose[i], 100.0 + i);
     EXPECT_DOUBLE_EQ(st.qd_deg_s[i], -2.25 * (i + 1));
+    EXPECT_DOUBLE_EQ(st.tau_nm[i], 3.5 * (i + 1));
   }
   EXPECT_EQ(st.tool, 3);
   EXPECT_EQ(st.emergency_stop, 1);

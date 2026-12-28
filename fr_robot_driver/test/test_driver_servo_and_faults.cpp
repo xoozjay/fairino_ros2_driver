@@ -171,6 +171,25 @@ TEST_F(DriverServoAndFaultsTest, ConfigureChecksVersionModelAndFk)
   }
 }
 
+TEST_F(DriverServoAndFaultsTest, JointTorqueIsExposedAsEffortInNewtonMetres)
+{
+  TestRig rig;
+  fr_robot_driver::test_support::UrdfOptions opt;
+  rig.setup(opt);
+  ASSERT_EQ(rig.hw->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  ASSERT_EQ(rig.hw->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+
+  rig.ctrl->modifyState([](auto & f) {
+    f.jt_cur_tor[1] = -42.5;
+    f.jt_cur_tor[5] = 1.25;
+  });
+  EXPECT_TRUE(waitUntil([&]() {
+    rig.cycle();
+    return rig.getState("shoulder_lift_joint/effort") == -42.5 &&
+           rig.getState("wrist_3_joint/effort") == 1.25;
+  }));
+}
+
 TEST_F(DriverServoAndFaultsTest, StreamingIdlePauseAndStoppingOrder)
 {
   TestRig rig;

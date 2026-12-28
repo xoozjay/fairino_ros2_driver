@@ -107,6 +107,7 @@ private:
   std::array<std::string, 6> arm_joint_names_{};
   std::array<hardware_interface::StateInterface::SharedPtr, 6> joint_pos_state_{};
   std::array<hardware_interface::StateInterface::SharedPtr, 6> joint_vel_state_{};
+  std::array<hardware_interface::StateInterface::SharedPtr, 6> joint_eff_state_{};
   std::array<hardware_interface::CommandInterface::SharedPtr, 6> joint_pos_cmd_{};
   hardware_interface::StateInterface::SharedPtr fault_class_state_;
   hardware_interface::StateInterface::SharedPtr speed_scaling_state_;
