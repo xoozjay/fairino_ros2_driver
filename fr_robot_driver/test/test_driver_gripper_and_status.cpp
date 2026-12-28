@@ -395,6 +395,46 @@ TEST_F(DriverGripperAndStatusTest, GripperMoveSuccessStallPreemptionCancelAndPro
   rt_thread.join();
 }
 
+// An unanswered ActGripper may still be opening the gripper: the arm is held until the state frames
+// report the activation.
+TEST_F(DriverGripperAndStatusTest, UnansweredActGripperHoldsArmUntilFramesReportActivation)
+{
+  GripperRig rig;
+  fr_robot_driver::test_support::UrdfOptions opt;
+  opt.rpc_timeout_ms = 100;
+  opt.act_gripper_timeout_ms = 2000;
+  rig.setup(opt);
+
+  ASSERT_EQ(rig.hw->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  ASSERT_EQ(rig.hw->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+
+  std::atomic<bool> rt_run{true};
+  std::thread rt_thread([&]() {
+    while (rt_run.load()) {
+      rig.cycle();
+      std::this_thread::sleep_for(8ms);
+    }
+  });
+
+  rig.ctrl->setMethodDelay("ActGripper", 300ms);
+  auto act = std::async(std::launch::async, [&]() { return rig.callActivateGripper(); });
+  EXPECT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ActGripper") == 1u; }));
+
+  // Well past the 100 ms call timeout: no result yet, arm still held.
+  EXPECT_EQ(act.wait_for(400ms), std::future_status::timeout);
+  EXPECT_DOUBLE_EQ(rig.getState("speed_scaling/speed_scaling_factor"), 0.0);
+
+  rig.ctrl->modifyState([](auto & f) { f.gripper_active = 1; });
+  const auto res = act.get();
+  EXPECT_TRUE(res.success) << res.message;
+  EXPECT_TRUE(waitUntil([&]() {
+    return rig.getState("speed_scaling/speed_scaling_factor") == 1.0;
+  }));
+
+  rt_run.store(false);
+  rt_thread.join();
+}
+
 TEST_F(DriverGripperAndStatusTest, GripperErrorTimeoutAndCancelPending)
 {
   GripperRig rig;

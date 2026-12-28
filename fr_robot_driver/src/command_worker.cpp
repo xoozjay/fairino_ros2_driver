@@ -622,23 +622,25 @@ void CommandWorker::handleActGripper(const std::shared_ptr<Request> & req, State
 
   const auto st =
     api_.actGripper(opts_.gripper_index, std::chrono::milliseconds(opts_.rpc_timeout_ms));
-  if (!st.ok()) {
-    if (st.outcome == fr_client_library::ApiOutcome::ControllerError) {
-      logControllerError("ActGripper", st.code);
-      gripper_command_failures_.fetch_add(1, std::memory_order_acq_rel);
-      completeRequest(req, {false, st.code, "ActGripper controller error"});
-    } else {
-      completeRequest(req, {false, 0, "ActGripper no response: " + st.message});
-    }
+  if (st.outcome == fr_client_library::ApiOutcome::ControllerError) {
+    logControllerError("ActGripper", st.code);
+    gripper_command_failures_.fetch_add(1, std::memory_order_acq_rel);
+    completeRequest(req, {false, st.code, "ActGripper controller error"});
     gripper_gate_.store(GripperGate::Idle, std::memory_order_release);
     setState(return_state);
     return;
   }
-  clearControllerError("ActGripper");
+  RequestResult res{false, 0, "timed out waiting for gripper activation"};
+  if (st.ok()) {
+    clearControllerError("ActGripper");
+  } else {
+    // The controller may still execute it and open the gripper: hold the arm and let the state
+    // frames decide, as for MoveGripper.
+    res.detail += " (ActGripper no response: " + st.message + ")";
+  }
 
   const auto deadline =
     std::chrono::steady_clock::now() + std::chrono::milliseconds(opts_.act_gripper_timeout_ms);
-  RequestResult res{false, 0, "timed out waiting for gripper activation"};
   bool fault_seen = false;
 
   while (!stop_.load(std::memory_order_acquire)) {
