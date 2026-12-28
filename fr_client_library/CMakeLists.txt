@@ -15,7 +15,7 @@ add_library(${PROJECT_NAME} SHARED
   src/instant_channel.cpp
   src/robot_api.cpp
   src/software_version.cpp
-  src/state_parser.cpp
+  src/robot_state.cpp
   src/state_stream.cpp
   src/tcp_socket.cpp)
 target_link_libraries(${PROJECT_NAME}

@@ -2,6 +2,7 @@
 //
 // I/O methods run on one thread while close() may be called concurrently from another
 // thread (e.g. during shutdown) to wake any blocked poll() immediately without fd reuse races.
+// A second I/O call while one is in progress is rejected like a disconnect (false / -1).
 #pragma once
 
 #include <sys/types.h>

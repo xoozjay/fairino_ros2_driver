@@ -6,7 +6,7 @@
 
 | 头文件 | 作用 |
 |---|---|
-| `raw_state_frame.hpp` | 20004 状态帧的原始线缆结构体（`RawStateFrame`，按 SDK 3.8.4 `ROBOT_STATE_PKG` 对齐） |
+| `robot_state_raw.hpp` | 20004 状态帧的原始线缆结构体（`RawStateFrame`，按 SDK 3.8.4 `ROBOT_STATE_PKG` 对齐） |
 | `robot_state.hpp` | 裁剪后的 `RobotState`、映射函数 `extractRobotState` 与字节流重组器 `StateFrameParser` |
 | `state_stream.hpp` | `StateStream`：连接 20004、带超时阻塞读取下一帧、关闭 |
 | `robot_api.hpp` | `RobotApi`：20003 上的同步 XML-RPC 调用（xmlrpc-c + libcurl），含 keep-alive 轮换与禁止隐式重发 |

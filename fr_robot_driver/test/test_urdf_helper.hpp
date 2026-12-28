@@ -6,7 +6,7 @@
 #include <string>
 #include <thread>
 
-#include "fr_client_library/raw_state_frame.hpp"
+#include "fr_client_library/robot_state_raw.hpp"
 #include "hardware_interface/component_parser.hpp"
 #include "hardware_interface/hardware_info.hpp"
 

@@ -15,7 +15,9 @@ constexpr std::size_t kMaxContent = 4096;
 
 enum class Parse { Ok, Incomplete, Bad };
 
-Parse matchLiteral(const std::string & buf, std::size_t pos, std::string_view lit)
+// Reads the fixed text `lit` at `pos` and advances `pos` past it. The buffer may end
+// mid-frame: Incomplete means it ran out before any mismatch, Bad means a mismatch.
+Parse readLiteral(const std::string & buf, std::size_t & pos, std::string_view lit)
 {
   for (std::size_t i = 0; i < lit.size(); ++i) {
     if (pos + i >= buf.size()) {
@@ -25,6 +27,7 @@ Parse matchLiteral(const std::string & buf, std::size_t pos, std::string_view li
       return Parse::Bad;
     }
   }
+  pos += lit.size();
   return Parse::Ok;
 }
 
@@ -41,24 +44,22 @@ Parse readNumber(const std::string & buf, std::size_t & pos, int & value)
   if (i == pos) {
     return i >= buf.size() ? Parse::Incomplete : Parse::Bad;
   }
-  const Parse sep = matchLiteral(buf, i, kSep);
+  const Parse sep = readLiteral(buf, i, kSep);
   if (sep != Parse::Ok) {
     return sep;
   }
   value = static_cast<int>(v);
-  pos = i + 3;
+  pos = i;
   return Parse::Ok;
 }
 
 Parse parseFrame(const std::string & buf, InstantFrame & frame, std::size_t & consumed)
 {
-  std::size_t pos = 4;
+  std::size_t pos = 0;
   int len = 0;
-  Parse r = matchLiteral(buf, pos, kSep);
-  if (r != Parse::Ok) {
-    return r;
-  }
-  pos += 3;
+  Parse r;
+  if ((r = readLiteral(buf, pos, kHead)) != Parse::Ok) { return r; }
+  if ((r = readLiteral(buf, pos, kSep)) != Parse::Ok) { return r; }
   if ((r = readNumber(buf, pos, frame.cnt)) != Parse::Ok) { return r; }
   if ((r = readNumber(buf, pos, frame.cmd_id)) != Parse::Ok) { return r; }
   if ((r = readNumber(buf, pos, len)) != Parse::Ok) { return r; }
@@ -70,11 +71,10 @@ Parse parseFrame(const std::string & buf, InstantFrame & frame, std::size_t & co
     return Parse::Incomplete;
   }
   frame.content = buf.substr(pos, static_cast<std::size_t>(len));
-  r = matchLiteral(buf, content_end, std::string(kSep) + kTail);
-  if (r != Parse::Ok) {
-    return r;
-  }
-  consumed = content_end + 3 + 4;
+  pos = content_end;
+  if ((r = readLiteral(buf, pos, kSep)) != Parse::Ok) { return r; }
+  if ((r = readLiteral(buf, pos, kTail)) != Parse::Ok) { return r; }
+  consumed = pos;
   return Parse::Ok;
 }
 }  // namespace
@@ -164,7 +164,7 @@ InstantStatus InstantChannel::sendStop(std::chrono::milliseconds timeout)
       return left.count() > 0 ? left : std::chrono::milliseconds(0);
     };
 
-  char buf[512];
+  char buf[kMaxContent];
   parser_.clear();
   for (;;) {
     const ssize_t n = sock_.recvSome(buf, sizeof(buf), std::chrono::milliseconds(0));

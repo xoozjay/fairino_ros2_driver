@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "fr_client_library/raw_state_frame.hpp"
+#include "fr_client_library/robot_state_raw.hpp"
 
 namespace fr_client_library
 {

@@ -35,7 +35,7 @@ StreamStatus StateStream::readNext(RobotState & out, std::chrono::milliseconds t
   }
 
   const auto deadline = Clock::now() + std::max(std::chrono::milliseconds(0), timeout);
-  char buf[2048];
+  char buf[kMaxStateFrameSize];
   bool first = true;
 
   for (;;) {

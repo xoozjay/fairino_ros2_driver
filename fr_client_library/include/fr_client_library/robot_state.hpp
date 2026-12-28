@@ -8,7 +8,7 @@
 #include <deque>
 #include <string>
 
-#include "fr_client_library/raw_state_frame.hpp"
+#include "fr_client_library/robot_state_raw.hpp"
 
 namespace fr_client_library
 {
@@ -38,8 +38,8 @@ struct RobotState
 RobotState extractRobotState(const RawStateFrame & raw);
 
 // Reassembles state frames from an arbitrary byte stream, verifying the 0x5A5A
-// header, length bounds, and 16-bit checksum. Accepts any frame >= 888 bytes
-// (3.7.6 through 3.9.8), keeping only the common prefix.
+// header, length bounds, and 16-bit checksum. Accepts frames of kMinStateFrameSize
+// (888 B, 3.7.6) to kMaxStateFrameSize bytes, keeping only the common prefix.
 class StateFrameParser
 {
 public:
