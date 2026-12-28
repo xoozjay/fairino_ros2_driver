@@ -19,6 +19,7 @@
   <depend>fr_client_library</depend>
   <depend>fr_description</depend>
   <depend>hardware_interface</depend>
+  <depend>kdl_parser</depend>
   <depend>pluginlib</depend>
   <depend>rclcpp</depend>
   <depend>rclcpp_action</depend>
