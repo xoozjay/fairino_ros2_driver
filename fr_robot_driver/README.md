@@ -238,7 +238,7 @@ include/ src/
   fr_robot_hardware_interface       插件：生命周期、read()/write()、ROS 接口（~/status、夹爪服务与 action）
   state_receiver                    状态帧线程（20004）与三份三缓
   command_worker                    普通指令线程（20003）：伺服、夹爪、请求的状态机
-  instant_worker                    即时指令线程（8080）：STOP
+  instant_worker                    即时指令线程（8080）：STOP，与 20003 并行
   gripper_slot                      夹爪目标单槽位
   state_snapshot                    状态快照、故障分级、夹爪开度推断
   status_reporter                   ~/status 的内容与发布节奏

@@ -1,18 +1,21 @@
 #include "fr_robot_driver/instant_worker.hpp"
 
+#include <cerrno>
 #include <utility>
 
 namespace fr_robot_driver
 {
-InstantWorker::InstantWorker(std::string ip, uint16_t port)
-: channel_(std::move(ip), port)
+InstantWorker::InstantWorker(std::string ip, uint16_t port, std::chrono::milliseconds timeout)
+: channel_(std::move(ip), port), timeout_(timeout)
 {
+  sem_init(&wake_sem_, 0, 0);
 }
 
 InstantWorker::~InstantWorker()
 {
   requestStop();
   join();
+  sem_destroy(&wake_sem_);
 }
 
 void InstantWorker::start()
@@ -31,7 +34,7 @@ void InstantWorker::requestStop()
     stop_ = true;
   }
   channel_.close();
-  cv_req_.notify_all();
+  sem_post(&wake_sem_);
   cv_done_.notify_all();
 }
 
@@ -42,16 +45,26 @@ void InstantWorker::join()
   }
 }
 
-bool InstantWorker::connect(std::chrono::milliseconds timeout)
+void InstantWorker::submitAndWait(std::unique_lock<std::mutex> & lock, Op op)
+{
+  pending_op_ = op;
+  sem_post(&wake_sem_);
+  cv_done_.wait(lock, [&]() { return stop_ || pending_op_ == Op::None; });
+}
+
+void InstantWorker::postStop()
+{
+  stop_posted_.store(true, std::memory_order_release);
+  sem_post(&wake_sem_);
+}
+
+bool InstantWorker::connect()
 {
   std::unique_lock<std::mutex> lock(mu_);
   if (stop_) {
     return false;
   }
-  pending_op_ = Op::Connect;
-  op_timeout_ = timeout;
-  cv_req_.notify_one();
-  cv_done_.wait(lock, [&]() { return stop_ || pending_op_ == Op::None; });
+  submitAndWait(lock, Op::Connect);
   return !stop_ && connect_result_;
 }
 
@@ -61,50 +74,53 @@ void InstantWorker::disconnect()
   if (stop_) {
     return;
   }
-  pending_op_ = Op::Disconnect;
-  cv_req_.notify_one();
-  cv_done_.wait(lock, [&]() { return stop_ || pending_op_ == Op::None; });
+  submitAndWait(lock, Op::Disconnect);
 }
 
-fr_client_library::InstantStatus InstantWorker::sendStop(std::chrono::milliseconds timeout)
+fr_client_library::InstantStatus InstantWorker::sendStop()
 {
   std::unique_lock<std::mutex> lock(mu_);
   if (stop_) {
     return fr_client_library::InstantStatus::Disconnected;
   }
-  pending_op_ = Op::Stop;
-  op_timeout_ = timeout;
-  cv_req_.notify_one();
-  cv_done_.wait(lock, [&]() { return stop_ || pending_op_ == Op::None; });
+  submitAndWait(lock, Op::Stop);
   return stop_ ? fr_client_library::InstantStatus::Disconnected : stop_result_;
 }
 
 void InstantWorker::run()
 {
+  auto posted_result = fr_client_library::InstantStatus::Ok;
   while (true) {
+    while (sem_wait(&wake_sem_) != 0 && errno == EINTR) {}
+
+    if (stop_posted_.exchange(false, std::memory_order_acq_rel)) {
+      posted_result = channel_.sendStop(timeout_);
+    }
+
     Op op = Op::None;
-    std::chrono::milliseconds timeout{0};
     {
-      std::unique_lock<std::mutex> lock(mu_);
-      cv_req_.wait(lock, [&]() { return stop_ || pending_op_ != Op::None; });
+      std::lock_guard<std::mutex> lock(mu_);
       if (stop_) {
         break;
       }
       op = pending_op_;
-      timeout = op_timeout_;
+    }
+    if (op == Op::None) {
+      continue;
     }
 
     bool conn_ok = false;
     auto stop_res = fr_client_library::InstantStatus::Disconnected;
     switch (op) {
       case Op::Connect:
-        conn_ok = channel_.connect(timeout);
+        conn_ok = channel_.connect(timeout_);
         break;
       case Op::Disconnect:
         channel_.close();
         break;
       case Op::Stop:
-        stop_res = channel_.sendStop(timeout);
+        stop_res = posted_result == fr_client_library::InstantStatus::Ok ?
+          channel_.sendStop(timeout_) : posted_result;
         break;
       case Op::None:
         break;
@@ -119,6 +135,7 @@ void InstantWorker::run()
       }
       pending_op_ = Op::None;
     }
+    posted_result = fr_client_library::InstantStatus::Ok;
     cv_done_.notify_all();
   }
 

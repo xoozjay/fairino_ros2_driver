@@ -202,14 +202,15 @@ TEST_F(DriverServoAndFaultsTest, StreamingIdlePauseAndStoppingOrder)
   // Deactivate while Streaming -> 8080 STOP + ServoMoveEnd
   ASSERT_EQ(rig.hw->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
   ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoMoveEnd") == 1u; }));
-  EXPECT_EQ(rig.ctrl->stopCount(), 1u);
+  const std::size_t stops_streaming = rig.ctrl->stopCount();
+  EXPECT_GE(stops_streaming, 1u);
 
   // Re-activate after feedback arrives at 0 deg; Paused deactivate does NOT send STOP.
   rig.ctrl->modifyState([](auto & f) { f.jt_cur_pos[0] = 0.0; });
   ASSERT_EQ(rig.hw->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
   ASSERT_EQ(rig.hw->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
   ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoMoveEnd") == 2u; }));
-  EXPECT_EQ(rig.ctrl->stopCount(), 1u);
+  EXPECT_EQ(rig.ctrl->stopCount(), stops_streaming);
 
   // Verify Stopping clears queued points BEFORE issuing STOP and sends no ServoJ after STOP.
   ASSERT_EQ(rig.hw->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
@@ -223,26 +224,82 @@ TEST_F(DriverServoAndFaultsTest, StreamingIdlePauseAndStoppingOrder)
   ASSERT_EQ(rig.hw->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
   ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoMoveEnd") == 3u; }));
   const std::size_t after_stop_count = rig.ctrl->servoJCalls().size();
-  EXPECT_EQ(rig.ctrl->stopCount(), 2u);
+  EXPECT_GT(rig.ctrl->stopCount(), stops_streaming);
   EXPECT_LT(after_stop_count - before_burst, 10u);
   std::this_thread::sleep_for(30ms);
   EXPECT_EQ(rig.ctrl->servoJCalls().size(), after_stop_count);
+}
+
+// STOP does not wait for the ServoJ in flight; a second STOP follows it, because that ServoJ may
+// have reached the controller after the first one.
+TEST_F(DriverServoAndFaultsTest, StopIsSentWhileServoJIsStillInFlight)
+{
+  TestRig rig;
+  fr_robot_driver::test_support::UrdfOptions opt;
+  opt.servoj_timeout_ms = 2000;
+  rig.setup(opt);
+  ASSERT_EQ(rig.hw->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  ASSERT_EQ(rig.hw->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+
+  // The fake controller counts a call on arrival and records it in servoJCalls() after the delay.
+  rig.ctrl->setMethodDelay("ServoJ", 1000ms);
+  rig.setCmd("shoulder_pan_joint/position", 1.0 * kDegToRad);
+  rig.cycle();
+  ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoJ") == 1u; }));
+
+  ASSERT_EQ(rig.hw->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->stopCount() == 1u; }));
+  EXPECT_TRUE(rig.ctrl->servoJCalls().empty()) << "STOP waited for the ServoJ in flight";
+
+  ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoMoveEnd") == 1u; }));
+  EXPECT_EQ(rig.ctrl->servoJCalls().size(), 1u);
+  EXPECT_EQ(rig.ctrl->stopCount(), 2u);
+}
+
+// A faulted controller has stopped by itself: no STOP.
+TEST_F(DriverServoAndFaultsTest, RobotFaultWhileStreamingSendsNoStop)
+{
+  TestRig rig;
+  fr_robot_driver::test_support::UrdfOptions opt;
+  opt.servoj_timeout_ms = 2000;
+  rig.setup(opt);
+  ASSERT_EQ(rig.hw->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  ASSERT_EQ(rig.hw->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+
+  // Fault while a ServoJ is in flight, so that CommandWorker has not seen it yet.
+  rig.ctrl->setMethodDelay("ServoJ", 500ms);
+  rig.setCmd("shoulder_pan_joint/position", 1.0 * kDegToRad);
+  rig.cycle();
+  ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoJ") == 1u; }));
+  rig.ctrl->modifyState([](auto & f) { f.main_code = 14; });
+  ASSERT_TRUE(waitUntil([&]() {
+    rig.hw->read(rig.clock->now(), rclcpp::Duration::from_seconds(0.008));
+    return rig.getState("fr_status/fault_class") == 1.0;
+  }));
+  ASSERT_EQ(
+    rig.hw->write(rig.clock->now(), rclcpp::Duration::from_seconds(0.008)),
+    hardware_interface::return_type::DEACTIVATE);
+  ASSERT_EQ(rig.hw->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+
+  ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoMoveEnd") == 1u; }));
+  EXPECT_EQ(rig.ctrl->stopCount(), 0u);
 }
 
 TEST_F(DriverServoAndFaultsTest, RingFullTriggersProtectiveStop)
 {
   TestRig rig;
   fr_robot_driver::test_support::UrdfOptions opt;
+  opt.servoj_timeout_ms = 2000;
   rig.setup(opt);
 
   ASSERT_EQ(rig.hw->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
   ASSERT_EQ(rig.hw->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
 
   // Block CommandWorker inside first ServoJ so the 256-slot ring fills up.
-  rig.ctrl->setMethodDelay("ServoJ", 250ms);
+  rig.ctrl->setMethodDelay("ServoJ", 1000ms);
   rig.setCmd("shoulder_pan_joint/position", 0.5 * kDegToRad);
   rig.cycle();
-  ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->servoJCalls().size() == 1u; }));
+  ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoJ") == 1u; }));
 
   hardware_interface::return_type last_ret = hardware_interface::return_type::OK;
   for (int i = 1; i <= 260; ++i) {
@@ -254,6 +311,9 @@ TEST_F(DriverServoAndFaultsTest, RingFullTriggersProtectiveStop)
   }
   EXPECT_EQ(last_ret, hardware_interface::return_type::DEACTIVATE);
   EXPECT_DOUBLE_EQ(rig.getState("fr_status/fault_class"), 1.0);
+  // The protective stop does not wait for the blocked ServoJ either.
+  EXPECT_TRUE(waitUntil([&]() { return rig.ctrl->stopCount() == 1u; }));
+  EXPECT_TRUE(rig.ctrl->servoJCalls().empty());
 }
 
 TEST_F(DriverServoAndFaultsTest, ExpiredRequestBeforeStartingIsNotExecuted)
@@ -274,7 +334,7 @@ TEST_F(DriverServoAndFaultsTest, ExpiredRequestBeforeStartingIsNotExecuted)
         cw_ptr->wake();
       }
     });
-  fr_robot_driver::InstantWorker iw("127.0.0.1", ctrl.instantPort());
+  fr_robot_driver::InstantWorker iw("127.0.0.1", ctrl.instantPort(), 1000ms);
   fr_robot_driver::CommandWorker::Options cw_opt;
   cw_opt.ip = "127.0.0.1";
   cw_opt.rpc_port = ctrl.rpcPort();
@@ -329,7 +389,7 @@ TEST_F(DriverServoAndFaultsTest, StreamingPausesOnlyAfterTheDeadBand)
         cw_ptr->wake();
       }
     });
-  fr_robot_driver::InstantWorker iw("127.0.0.1", ctrl.instantPort());
+  fr_robot_driver::InstantWorker iw("127.0.0.1", ctrl.instantPort(), 1000ms);
   fr_robot_driver::CommandWorker::Options cw_opt;
   cw_opt.ip = "127.0.0.1";
   cw_opt.rpc_port = ctrl.rpcPort();

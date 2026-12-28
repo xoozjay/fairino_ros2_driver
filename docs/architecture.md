@@ -46,7 +46,7 @@ flowchart LR
     op --> cm
     lib -->|"ServoJ、MoveGripper、<br/>ResetAllError、查询"| p20003
     p20004 -->|状态帧| lib
-    lib -->|"STOP（无故障停用时）"| p8080
+    lib -->|"STOP（无故障停用、保护停止）"| p8080
     fw --> arm
     fw -->|"MoveGripper，与 ServoJ 轮流执行"| grip
     op -.->|"急停：控制箱断电"| box
@@ -166,7 +166,7 @@ flowchart LR
 | 执行器线程（多线程执行器） | 生命周期回调；夹爪服务、action、`~/status` 定时器（各在独立的回调组）。网络请求交给普通指令线程，带截止时刻等结果 | 只在非实时回调里等 |
 | 状态帧线程 | 从 `on_init` 起连着 20004；解析成裁剪后的状态，写三个读者各自的三缓；超时写入“链路断开”快照并给断开计数加一；断开后每 2 s 重连 | 只在 socket 上等 |
 | 普通指令线程 | 状态机（第 5 节）；全部 XML-RPC 从这里发 | 每次调用等应答 |
-| 即时指令线程 | 应普通指令线程的要求发 STOP、等回执 | 等回执 |
+| 即时指令线程 | 停用或保护停止时立即发 STOP，不等在途的 `ServoJ`；再应普通指令线程的要求补发一次 | 等回执 |
 
 - 三个网络线程在 `on_init` 创建、析构时结束，生命周期内不新建线程
 - `on_deactivate`、`on_error` 可能在实时线程上同步调用，只置标志、唤醒普通指令线程（信号量）
@@ -212,6 +212,10 @@ stateDiagram-v2
 | 夹爪待发 | 置“夹爪忙”，`read()` 输出 `speed_scaling = 0`；等 `write()` 确认同一周期点位没变 |
 | 夹爪 | 发一次 `MoveGripper` 或 `ActGripper`，按状态帧判定结束；不可中断 |
 | Stopping | 依次：清空点位队列与未开始的请求；从 Streaming 进入且无故障时发 STOP 并等回执；`ServoMoveEnd` |
+
+停流有两次 STOP，互为保险。第一次：`on_deactivate`、`on_shutdown` 或 `write()` 的保护停止在置标志后直接唤醒即时指令线程，
+与 20003 上在途的调用并行（仅 Streaming 且无故障时）。第二次：在途的 `ServoJ` 可能在第一次之后才到控制箱，所以普通指令线程
+等它返回、清空点位队列后，在 Stopping 中再发一次。
 
 伺服与夹爪之间没有直接转移，都经 Idle。夹爪期间收到停用、故障或保护停止，记下，夹爪结束回到 Paused 后再进 Stopping。
 普通指令线程自己因故障结束伺服会话时，`write()` 看到标志并返回 `DEACTIVATE`。

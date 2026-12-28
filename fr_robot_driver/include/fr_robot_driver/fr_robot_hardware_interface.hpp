@@ -57,6 +57,8 @@ private:
   bool parseParams();
   bool validateInterfaces() const;
   void cacheInterfaceHandles();
+  // Immediate STOP, unless a fault has already made the controller stop by itself.
+  void stopStreamUnlessFaulted();
 
   void handleGripperActivate(
     const std_srvs::srv::Trigger::Request::SharedPtr req,
