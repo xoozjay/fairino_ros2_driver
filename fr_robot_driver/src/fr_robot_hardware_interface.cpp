@@ -281,7 +281,7 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_init(
     }
   });
   instant_worker_ = std::make_unique<InstantWorker>(
-    ip_, instant_port_, std::chrono::milliseconds(stop_timeout_ms_));
+    ip_, instant_port_, std::chrono::milliseconds(stop_timeout_ms_), rt_priority_, get_logger());
 
   CommandWorker::Options cw_opts;
   cw_opts.ip = ip_;

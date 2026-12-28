@@ -3,10 +3,17 @@
 #include <cerrno>
 #include <utility>
 
+#include "fr_robot_driver/thread_priority.hpp"
+
 namespace fr_robot_driver
 {
-InstantWorker::InstantWorker(std::string ip, uint16_t port, std::chrono::milliseconds timeout)
-: channel_(std::move(ip), port), timeout_(timeout)
+InstantWorker::InstantWorker(
+  std::string ip, uint16_t port, std::chrono::milliseconds timeout, int rt_priority,
+  rclcpp::Logger logger)
+: channel_(std::move(ip), port),
+  timeout_(timeout),
+  rt_priority_(rt_priority),
+  logger_(std::move(logger))
 {
   sem_init(&wake_sem_, 0, 0);
 }
@@ -89,6 +96,9 @@ fr_client_library::InstantStatus InstantWorker::sendStop()
 
 void InstantWorker::run()
 {
+  // A STOP must not wait for the CPU behind the ServoJ stream it stops.
+  setFifoPriority(rt_priority_, logger_, "InstantWorker");
+
   auto posted_result = fr_client_library::InstantStatus::Ok;
   while (true) {
     while (sem_wait(&wake_sem_) != 0 && errno == EINTR) {}

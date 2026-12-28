@@ -404,7 +404,7 @@ launch 参数 `activate_hardware`（开机不再自动激活）。
 
 launch `fr_control.launch.py` 参数：`model`（默认 `fairino5_v6`）、`tf_prefix`、`namespace`、`use_mock_hardware`（默认 true）、
 `initial_positions_file`、`use_world_tf`、`world_origin_xyz`、`world_origin_quat`、`launch_rviz`、`ip`、`cmd_t_ms`（默认 8；
-controller_manager 以 1000 / `cmd_t_ms` Hz 运行）、`rt_priority`（0 关；>0 时普通指令线程用 `SCHED_FIFO`，没有权限则告警照常运行）、
+controller_manager 以 1000 / `cmd_t_ms` Hz 运行）、`rt_priority`（0 关；>0 时普通指令线程与即时指令线程用 `SCHED_FIFO`，没有权限则告警照常运行）、
 `allow_unverified_version`、`allow_unknown_model`、`fk_check`、`fk_position_tolerance_mm`（默认 10）、`fk_angle_tolerance_deg`（默认 1）、
 `mock_gpio_commands`、`gripper`（`none` / `pgi140`）、`gripper_index`（默认 1）。
 `<hardware>` 参数可随实现调整（xacro 在本包内）。

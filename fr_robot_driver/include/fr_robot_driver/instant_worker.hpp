@@ -13,13 +13,16 @@
 #include <thread>
 
 #include "fr_client_library/instant_channel.hpp"
+#include "rclcpp/logger.hpp"
 
 namespace fr_robot_driver
 {
 class InstantWorker
 {
 public:
-  InstantWorker(std::string ip, uint16_t port, std::chrono::milliseconds timeout);
+  InstantWorker(
+    std::string ip, uint16_t port, std::chrono::milliseconds timeout, int rt_priority,
+    rclcpp::Logger logger);
   ~InstantWorker();
 
   InstantWorker(const InstantWorker &) = delete;
@@ -52,6 +55,8 @@ private:
 
   fr_client_library::InstantChannel channel_;
   const std::chrono::milliseconds timeout_;
+  const int rt_priority_;
+  rclcpp::Logger logger_;
   sem_t wake_sem_{};
   std::atomic<bool> stop_posted_{false};
   std::mutex mu_;

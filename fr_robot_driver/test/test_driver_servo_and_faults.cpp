@@ -334,7 +334,7 @@ TEST_F(DriverServoAndFaultsTest, ExpiredRequestBeforeStartingIsNotExecuted)
         cw_ptr->wake();
       }
     });
-  fr_robot_driver::InstantWorker iw("127.0.0.1", ctrl.instantPort(), 1000ms);
+  fr_robot_driver::InstantWorker iw("127.0.0.1", ctrl.instantPort(), 1000ms, 0, rclcpp::get_logger("test"));
   fr_robot_driver::CommandWorker::Options cw_opt;
   cw_opt.ip = "127.0.0.1";
   cw_opt.rpc_port = ctrl.rpcPort();
@@ -389,7 +389,7 @@ TEST_F(DriverServoAndFaultsTest, StreamingPausesOnlyAfterTheDeadBand)
         cw_ptr->wake();
       }
     });
-  fr_robot_driver::InstantWorker iw("127.0.0.1", ctrl.instantPort(), 1000ms);
+  fr_robot_driver::InstantWorker iw("127.0.0.1", ctrl.instantPort(), 1000ms, 0, rclcpp::get_logger("test"));
   fr_robot_driver::CommandWorker::Options cw_opt;
   cw_opt.ip = "127.0.0.1";
   cw_opt.rpc_port = ctrl.rpcPort();

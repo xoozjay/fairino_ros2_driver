@@ -42,7 +42,7 @@ ros2 launch fr_robot_driver dual_fr_cell.launch.py
 | `launch_rviz` | `false` | |
 | `ip` | `192.168.58.2` | 控制箱地址（仅真机） |
 | `cmd_t_ms` | `8` | `ServoJ` 的 cmdT（整毫秒）；controller_manager 以 1000 / `cmd_t_ms` Hz 运行 |
-| `rt_priority` | `0` | >0 时普通指令线程用 `SCHED_FIFO`；没有权限则告警照常运行 |
+| `rt_priority` | `0` | >0 时普通指令线程与即时指令线程用 `SCHED_FIFO`；没有权限则告警照常运行 |
 | `allow_unverified_version` | `false` | 放行白名单（3.8.3、3.8.4）之外的软件版本 |
 | `allow_unknown_model` | `false` | 放行型号表之外的控制箱型号 |
 | `fk_check`、`fk_position_tolerance_mm`、`fk_angle_tolerance_deg` | `true`、`10`、`1` | 法兰核对 |

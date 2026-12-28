@@ -1,18 +1,16 @@
 #include "fr_robot_driver/command_worker.hpp"
 
-#include <pthread.h>
-#include <sched.h>
 #include <time.h>
 
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
-#include <cstring>
 #include <sstream>
 #include <utility>
 
 #include "fr_client_library/robot_model.hpp"
 #include "fr_client_library/software_version.hpp"
+#include "fr_robot_driver/thread_priority.hpp"
 #include "rclcpp/logging.hpp"
 
 namespace fr_robot_driver
@@ -886,16 +884,7 @@ void CommandWorker::handleStopping()
 
 void CommandWorker::run()
 {
-  if (opts_.rt_priority > 0) {
-    struct sched_param sp {};
-    sp.sched_priority = opts_.rt_priority;
-    const int rc = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
-    if (rc != 0) {
-      RCLCPP_WARN(
-        logger_, "Failed to set SCHED_FIFO priority %d on CommandWorker: %s",
-        opts_.rt_priority, std::strerror(rc));
-    }
-  }
+  setFifoPriority(opts_.rt_priority, logger_, "CommandWorker");
 
   while (!stop_.load(std::memory_order_acquire)) {
     wake_pending_.store(false, std::memory_order_release);
