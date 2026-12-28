@@ -342,11 +342,11 @@ struct RobotApi::Impl
     CURL * handle = nullptr;
     {
       std::lock_guard<std::mutex> lock(state_mu);
-      if (closed || easy == nullptr) {
-        clear_in_call();
-        return makeNoResponse("closed");
-      }
-      handle = easy;
+      handle = closed ? nullptr : easy;
+    }
+    if (handle == nullptr) {
+      clear_in_call();
+      return makeNoResponse("closed");
     }
 
     const long rem_ms = std::max<long>(
