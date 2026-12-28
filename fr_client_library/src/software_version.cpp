@@ -4,14 +4,14 @@
 
 namespace fr_client_library
 {
-std::optional<SoftwareVersion> parseSoftwareVersion(const std::string & text)
+std::optional<SoftwareVersion> parseSoftwareVersion(std::string_view text)
 {
   const char * p = text.data();
   const char * const end = p + text.size();
   if (p != end && (*p == 'v' || *p == 'V')) {
     ++p;
   }
-  int part[3];
+  int part[3] = {0, 0, 0};
   for (int i = 0; i < 3; ++i) {
     const auto r = std::from_chars(p, end, part[i]);
     if (r.ec != std::errc() || part[i] < 0) {
@@ -25,8 +25,8 @@ std::optional<SoftwareVersion> parseSoftwareVersion(const std::string & text)
       ++p;
     }
   }
-  while (p != end && *p == '.') {  // build numbers after the third part ("3.8.4.2"): same version
-    int build;
+  while (p != end && *p == '.') {
+    int build = 0;
     const auto r = std::from_chars(p + 1, end, build);
     if (r.ec != std::errc() || build < 0) {
       return std::nullopt;

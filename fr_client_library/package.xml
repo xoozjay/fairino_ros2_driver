@@ -12,6 +12,9 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
+  <depend>libcurl-dev</depend>
+  <depend>libxmlrpc-c++</depend>
+
   <test_depend>ament_cmake_gtest</test_depend>
 
   <export>
