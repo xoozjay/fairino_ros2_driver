@@ -31,7 +31,7 @@
 
 - [ ] `tf_prefix` 非空时 MoveIt 配置不可用：`move_group.launch.py` 改控制器关节名时读顶层 `joint_trajectory_controller`，
       它实际在 `moveit_simple_controller_manager` 下，前缀未加上（MoveIt 找不到控制这些关节的控制器）；`joint_limits.yaml`
-      的键与夹爪关节同样无前缀（Pilz 缺加速度限位）。README 所称"任意 tf_prefix"不成立 —— done when: 修复并加带
+      的键与夹爪关节同样无前缀（缺加速度限位）。双臂用的 `dual_move_group.launch.py` 不受影响 —— done when: 修复并加带
       `tf_prefix` 的配置测试
 - [ ] 双臂同时运动：经 `move_group` 执行会排队；把轨迹直接发给各臂的控制器、两臂之间放虚拟隔板在 mock 上可行（优先级低）
       —— done when: 两臂各自执行轨迹且互不越界
@@ -40,7 +40,7 @@
 ### 单元组合层
 
 - [ ] 停发 / 恢复与夹爪轮流动时的异响 —— done when: 用较大、较快的机械臂运动实测（小幅轨迹听不出）
-- [ ] 工作台场景升级为完整单元（对标 `my_robot_cell` / `my_dual_robot_cell`）
+- [ ] 单机工作单元（对标 `my_robot_cell`）；双机已有 `dual_cell.launch.py`
 - [ ] 评估 Gazebo / Ignition 仿真路线（当前只有 mock）
 
 ### 代码与测试
@@ -50,11 +50,11 @@
       不同命名空间的两次启动互相覆盖 —— done when: 用唯一文件名
 - [ ] 插件把设计稿里的常量（各类超时、冷却、重连间隔、夹爪判定时间）都做成了 `<hardware>` 参数，用来给测试提速 ——
       done when: 决定保留为参数，还是收回为常量并让测试按真实时长运行
-- [ ] `test_srdf` 只验证能解析，抓不到 launch 配置错误
+- [ ] 单臂 `move_group.launch.py` 没有配置测试：`test_srdf` 只验证能解析，抓不到 launch 配置错误（双臂有 `test_dual_cell.py`）
 
 ### 杂项
 
-- [ ] 本仓库尚未配置远程；首次 push 需 `git lfs push --all` 同步 mesh 对象（96 个 LFS 文件）
+- [ ] 确认远程 `github` 上的 LFS 对象齐全（131 个 mesh 与图片）—— done when: 全新克隆后 `git lfs pull` 无缺失
 - [ ] `initial_positions.yaml`（单机默认位形）与工作台位形的关系可考虑写进
       [docs/extension_pattern.md](docs/extension_pattern.md)
 
@@ -81,7 +81,7 @@
   反馈速度纹波不变、现场无可感振动或声音 —— impact: 其他固件版本未验证
 - **运动中取消或中止轨迹会回跳**（JTC 4.43.1 保持反馈位置）：命令一步跳回约“速度 × 130 ms”，被 `enforce_command_limits`
   钳成按 URDF 速度限位的反向运动 —— impact: 运动中不要取消，停下用停用 JTC
-- **只经服务停用硬件不会停用 JTC**（ros2_control 4.48.1）：JTC 继续推进轨迹，之后直接重新激活硬件，机械臂会以最高 URDF
+- **只经服务停用硬件不会停用 JTC**（ros2_control 4.50.0 实测）：JTC 继续推进轨迹，之后直接重新激活硬件，机械臂会以最高 URDF
   速度追向仍在推进的轨迹点 —— impact: 只能靠操作规程（先停 JTC 再停硬件）避免
 - **跟随监控不做**：跟随滞后约 130 ms 是结构性的，JTC 路径容差只能放到 0.85 rad（约 49°），跟随异常只剩控制箱碰撞检测兜底
 - **故障恢复全由操作者发起**，驱动绝不自动复位（[docs/fault_handling.md](docs/fault_handling.md)）

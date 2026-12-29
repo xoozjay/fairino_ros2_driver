@@ -71,7 +71,7 @@ flowchart BT
     end
 
     subgraph ext["外部（ROS 2 Jazzy）"]
-        rc["ros2_control 4.48.1<br/>hardware_interface、controller_manager"]
+        rc["ros2_control<br/>hardware_interface、controller_manager"]
         ctl["joint_state_broadcaster<br/>joint_trajectory_controller<br/>parallel_gripper_controller（mock）"]
         rcl["rclcpp、rclcpp_action、kdl_parser<br/>control_msgs、diagnostic_msgs、std_srvs"]
         mi["MoveIt 2<br/>pilz_industrial_motion_planner"]
@@ -119,7 +119,7 @@ flowchart LR
     mg["move_group"]
 
     jtc -->|"&lt;p&gt;*_joint/position（命令）"| hw
-    hw -->|"关节 position、velocity<br/>&lt;p&gt;fr_status/fault_class<br/>&lt;p&gt;speed_scaling/speed_scaling_factor<br/>&lt;p&gt;left_finger_joint/position"| jsb
+    hw -->|"关节 position、velocity、effort<br/>&lt;p&gt;fr_status/fault_class<br/>&lt;p&gt;speed_scaling/speed_scaling_factor<br/>&lt;p&gt;left_finger_joint/position"| jsb
     hw -->|状态接口| jtc
 
     jsb -->|"/&lt;ns&gt;/joint_states<br/>/&lt;ns&gt;/dynamic_joint_states"| rsp
@@ -303,7 +303,15 @@ flowchart TB
     tf[("/tf：world → alice_base_link、bob_base_link")]
     ca["控制箱 alice_ip"]
     cb["控制箱 bob_ip"]
+    js[("/joint_states")]
+    mg["move_group<br/>dual_move_group.launch.py"]
 
+    a_cm --> js
+    b_cm --> js
+    js --> mg
+    mg -->|"轨迹、夹爪目标"| a_cm
+    mg -->|"轨迹、夹爪目标"| b_cm
+    a_cm <-.->|"~/emergency_stop（仅真机）"| b_cm
     a_cm <--> ca
     b_cm <--> cb
     a_rsp --> tf

@@ -4,11 +4,11 @@
   <!--
     Static workbench scene for the dual-robot demo cell: a 1.2 m x 1.8 m
     workbench whose top is at 0.75 m. The two Fairino robots are NOT part of
-    this description; they are attached to the same shared "world" frame via
-    static transforms from the launch file (namespace + tf_prefix isolation).
+    this description.
 
-    Consumed by dual_fr_cell.launch.py through its own robot_state_publisher
-    so RViz shows the table alongside both robots.
+    Used twice: dual_fr_cell.launch.py gives it its own robot_state_publisher
+    and attaches the robots to the same "world" frame via static transforms;
+    dual_cell.urdf.xacro includes it in the description MoveIt plans with.
   -->
 
   <link name="world"/>

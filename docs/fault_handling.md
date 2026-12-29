@@ -4,19 +4,21 @@
 绝不自动复位**，恢复由操作者发起。内部实现见 [architecture.md](architecture.md)，操作命令见
 [fr_robot_driver/README.md](../fr_robot_driver/README.md)。
 
-## 一、ros2_control 提供的机制（4.48.1，源码在 `references/ros2_control`）
+## 一、ros2_control 提供的机制
+
+行号指 `references/ros2_control`（4.50.0，与开发容器所装版本相同）。
 
 | 机制 | 行为 | 源码 |
 |---|---|---|
-| `write()` 返回 `DEACTIVATE` | 组件 → **Inactive**；占用其命令接口的控制器被停用（`defaults.deactivate_controllers_on_hardware_self_deactivate`，默认 true） | `resource_manager.cpp:2613`、`controller_manager.cpp:3636` |
-| `read()`/`write()` 返回 `ERROR` | 调 `on_error()`：SUCCESS → **Unconfigured**，FAILURE → Finalized；接口全部不可用 | `resource_manager.cpp:2507/2605`、`hardware_component.cpp:241` |
-| `read()` 出错后的控制器 | controller_manager 停用所有用到该组件接口的控制器，**包括 `joint_state_broadcaster`**，不会自动重新激活 | `controller_manager.cpp:3282` |
-| `read()` 返回 `DEACTIVATE` | 等同 `ERROR`：机器人故障不能在 `read()` 里返回 `DEACTIVATE` | `resource_manager.cpp:2505` |
-| Inactive 组件 | 仍调用 `read()`、状态接口仍可用，不调用 `write()`：状态照常发布，运动指令从机制上停发 | `hardware_component.cpp:380/420` |
-| 生命周期回调与 `read()`/`write()` | 不并发：组件锁 `component_mutex_`，`read()`/`write()` 抢不到锁就跳过本周期 | `resource_manager.cpp:2440/2541` |
-| 服务 `set_hardware_component_state` | 只改硬件状态，**不停用占用它的控制器** | `controller_manager.cpp:3229` |
-| 启动时初始状态设置失败 | 默认 controller_manager 抛异常退出（`hardware_components_initial_state.shutdown_on_initial_state_failure`） | `controller_manager.cpp:910` |
-| 命令限幅 `enforce_command_limits` | 在 `update()` 末尾、`write()` 之前把位置命令钳到“上一条命令 ± 速度限位 × 周期”（真机 launch 打开） | `controller_manager.cpp:3575`、`joint_limits/src/joint_range_limiter.cpp` |
+| `write()` 返回 `DEACTIVATE` | 组件 → **Inactive**；占用其命令接口的控制器被停用（`defaults.deactivate_controllers_on_hardware_self_deactivate`，默认 true） | `resource_manager.cpp:2623`、`controller_manager.cpp:3653` |
+| `read()`/`write()` 返回 `ERROR` | 调 `on_error()`：SUCCESS → **Unconfigured**，FAILURE → Finalized；接口全部不可用 | `resource_manager.cpp:2517/2616`、`hardware_component.cpp:243` |
+| `read()` 出错后的控制器 | controller_manager 停用所有用到该组件接口的控制器，**包括 `joint_state_broadcaster`**，不会自动重新激活 | `controller_manager.cpp:3299` |
+| `read()` 返回 `DEACTIVATE` | 等同 `ERROR`：机器人故障不能在 `read()` 里返回 `DEACTIVATE` | `resource_manager.cpp:2515` |
+| Inactive 组件 | 仍调用 `read()`、状态接口仍可用，不调用 `write()`：状态照常发布，运动指令从机制上停发 | `hardware_component.cpp:382/422` |
+| 生命周期回调与 `read()`/`write()` | 不并发：组件锁 `component_mutex_`，`read()`/`write()` 抢不到锁就跳过本周期 | `resource_manager.cpp:2450/2551` |
+| 服务 `set_hardware_component_state` | 只改硬件状态，**不停用占用它的控制器**（4.50.0 实测） | `controller_manager.cpp:3246` |
+| 启动时初始状态设置失败 | 默认 controller_manager 抛异常退出（`hardware_components_initial_state.shutdown_on_initial_state_failure`） | `controller_manager.cpp:926` |
+| 命令限幅 `enforce_command_limits` | 在 `update()` 末尾、`write()` 之前把位置命令钳到“上一条命令 ± 速度限位 × 周期”（真机 launch 打开） | `controller_manager.cpp:3592`、`joint_limits/src/joint_range_limiter.cpp` |
 
 ros2_control 没有急停、保护停止或机器人模式的概念，也不负责安全。安全由控制箱固件与安全控制器保证，驱动的职责是
 及时停发、如实上报、不擅自恢复。
@@ -48,7 +50,8 @@ ros2_control 没有急停、保护停止或机器人模式的概念，也不负�
 `ResetAllError` 此时无效，只能断电重启控制箱。本机自身的等级 2 只在状态帧真的报急停时出现。
 
 **急停是整台机器的状态**：手臂与夹爪共用一个许可，即硬件处于 Active。急停收走这个许可，此后点位、夹爪目标、夹爪激活、
-JTC 激活、硬件激活都被拒绝，直到操作者重新激活。所有判断都走插件的 `faultClass()`，不在别处另设开关。
+JTC 激活、硬件激活都被拒绝，直到操作者重新激活。JTC 激活由 ros2_control 拒绝（硬件不是
+Active），其余由插件判断。
 
 **联动急停**（`emergency_peers`，默认无；双机单元由 `linked_estop` 打开）：
 
@@ -75,8 +78,8 @@ stateDiagram-v2
 ```
 
 - `on_deactivate`、`on_error` 可能在实时线程上同步调用（`write()`/`read()` 返回 `DEACTIVATE`/`ERROR` 时）：只置标志、唤醒
-  普通指令线程，网络部分由后者完成。无故障的主动停用会发两次 8080 `STOP` 清空固件运动队列（立即一次，在途的
-  `ServoJ` 返回后再一次），再 `ServoMoveEnd`；有故障时固件
+  普通指令线程，网络部分由后者完成。本机无故障时（主动停用、联动急停）会发两次 8080 `STOP` 清空固件运动队列（立即一次，在途的
+  `ServoJ` 返回后再一次），再 `ServoMoveEnd`；本机有故障时固件
   已自己停下，只 `ServoMoveEnd`
 - `on_error` 返回 SUCCESS（否则组件进入 Finalized）
 - 启动时 configure 失败，controller_manager 直接退出（快速失败，原因看 launch 日志）；之后由操作者发起的 configure 失败，
@@ -85,6 +88,9 @@ stateDiagram-v2
   自报的状态
 
 ## 四、恢复流程（全部由操作者发起）
+
+下面的 `ros2 control` 命令适用于没有命名空间的单机。有命名空间时都要加 `-c /<ns>/controller_manager`，否则一直等不到服务，例如
+`ros2 control set_hardware_component_state -c /alice/controller_manager alice_fr_robot active`。
 
 **机器人故障、保护停止**：
 
@@ -120,7 +126,3 @@ stateDiagram-v2
   100 ms 检查，状态变化时立即发，否则 1 Hz）发布，`read()`/`write()` 不发布。链路断开时报
   `link down (possible controller power off)`，不断言是网络故障。字段见 `fr_robot_driver/README.md`“接口”一节
 - **mock 对等**：mock 分支声明同名接口；`mock_gpio_commands:=true` 给它们加回环命令接口，用来演练上层的故障处理
-
-## 七、待真机验证
-
-仿真器无法注入的故障情形（机器人故障、急停、链路断开、夹爪）列在 [TODO.md](../TODO.md)“驱动（真机）”。

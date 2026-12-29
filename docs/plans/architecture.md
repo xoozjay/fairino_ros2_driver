@@ -1,6 +1,6 @@
 # 重写真机驱动
 
-- Status: approved
+- Status: done（现状以 [../architecture.md](../architecture.md) 为准，本文只留设计的取舍）
 
 本次重写针对真机驱动的实现，也就是以 fr_robot_driver/src/fr_robot_hardware_interface.cpp 为主的驱动内容。
 

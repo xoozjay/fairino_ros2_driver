@@ -4,9 +4,9 @@
   <name>fr_robot_driver</name>
   <version>1.0.0</version>
   <description>
-    ros2_control bringup for Fairino collaborative robots (mock hardware first,
-    real hardware plugin to follow). One controller_manager per robot via
-    namespace + tf_prefix, enabling multi-robot cells.
+    ros2_control driver and bringup for Fairino collaborative robots: hardware plugin for the
+    real controller, mock hardware, and a dual-robot cell. One controller_manager per robot via
+    namespace + tf_prefix.
   </description>
   <maintainer email="fr@todo.todo">fairino_ros2_driver maintainers</maintainer>
   <license>AGPL-3.0</license>

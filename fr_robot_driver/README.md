@@ -11,7 +11,7 @@
 2. **真机 / 仿真器**：`use_mock_hardware:=false`，硬件插件 `fr_robot_driver/FrRobotHardwareInterface`
    （依赖 `fr_client_library`，控制箱软件版本 3.8.3、3.8.4；3.8.3 仿真器与 3.8.4.2 真机已验证，见“验证”）。
 
-两条管线暴露同样的 ros2_control 接口，上层不必区分。
+两条管线的 action、话题与状态接口同名，上层不必区分；差别在“接口”与“夹爪”两节说明。
 
 ## 用法
 
@@ -57,6 +57,8 @@ ros2 launch fr_robot_driver dual_fr_cell.launch.py
 configure 时依次核对：控制箱型号对应 `model`、软件版本在白名单内、状态帧的法兰位姿与按 URDF（KDL）算出的
 正运动学一致（位置 ≤ 10 mm、姿态 ≤ 1°）。**启动时 configure 失败，进程直接退出**，原因看 launch 日志。
 
+本节的 `ros2 control` 命令适用于没有命名空间的单机；有命名空间时都要加 `-c /<ns>/controller_manager`，否则一直等不到服务。
+
 **激活**（由操作者发起；激活时先 `ResetAllError`，等故障清除，最多 1 s）：
 
 ```bash
@@ -74,7 +76,7 @@ ros2 control set_controller_state joint_trajectory_controller inactive
 ```
 
 需要停用硬件时，先停用 JTC，再停用硬件；恢复时先激活硬件，再激活 JTC。只经服务停用硬件不会停用 JTC
-（ros2_control 4.48.1），之后直接重新激活硬件，JTC 会接着写仍在推进的轨迹点。
+（ros2_control 4.50.0 实测），之后直接重新激活硬件，JTC 会接着写仍在推进的轨迹点。
 
 **不要在运动中取消轨迹**：取消或超出容差时，JTC 保持的是反馈位置（跟随滞后约 130 ms），命令会一步跳回
 约“速度 × 130 ms”，被 `enforce_command_limits` 钳成按 URDF 速度限位的反向运动。慢速时跳回量小。
@@ -164,7 +166,7 @@ ros2 service call /<ns>/<tf_prefix>fr_robot_hw/gripper/activate std_srvs/srv/Tri
 
 mock 与真机分支用同一组检查：
 
-- `ros2 control list_controllers` 全部 `active`（真机：激活硬件与 JTC 之后）
+- `ros2 control list_controllers`（有命名空间时加 `-c /<ns>/controller_manager`）全部 `active`（真机：激活硬件与 JTC 之后）
 - `ros2 topic echo /<ns>/joint_states --once`（双机工作台：`/joint_states`）为初始位形（真机：为实际位形）
 - 发一条 FollowJointTrajectory，读回的关节位置为轨迹终点
 
@@ -182,6 +184,16 @@ mock 与真机分支用同一组检查：
 
 alice 与 bob 的型号、基座位姿、夹爪写在 `config/dual_cell.yaml`；换单元时复制一份，用 `cell_file:=<路径>` 指定。
 要用 MoveIt 规划时，启动 `fr_moveit_config` 的 `dual_cell.launch.py`：它把同一份文件交给驱动与 MoveIt（见该包 README）。
+
+`dual_fr_cell.launch.py` 参数：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `cell_file` | `config/dual_cell.yaml` | 每臂的型号、基座位姿、夹爪 |
+| `use_mock_hardware` | `true` | |
+| `alice_ip`、`bob_ip` | 空 | 控制箱地址；真机必填 |
+| `linked_estop` | `true` | 联动急停（仅真机），见下 |
+| `launch_rviz` | `true` | |
 
 默认单元是两台 FR5 对称安装（x=±0.4m，相向），各带 PGI-140，演示多机隔离与初始化配置的重要性：
 
@@ -213,23 +225,25 @@ alice 与 bob 的型号、基座位姿、夹爪写在 `config/dual_cell.yaml`；
   （官方手册“安全 I/O”，图 3.5-10、3.5-11）。触点不够时用安全继电器扩展
 - 两台控制箱的回路各自独立，不要串成一个回路，也不要共用触点；同一台的 `EI0` 与 `EI1` 也要分开
 - 急停用 `EI`，不用 `SI`：`SI` 是给安全门等防护装置用的安全停止，不切断机器人电源
-- 接好后分别确认：按下按钮，两台都断电停止。恢复时两台都要断电重启（见“真机：启动与操作”）
+- 接好后分别确认：按下按钮，两台都断电停止。恢复时两台都要断电重启（见“故障与恢复”）
 
 ## RViz 配置在哪里
 
 | 场景 | 配置文件 | 由谁加载 |
 |---|---|---|
-| 双机工作台 | `fr_robot_driver/rviz/dual_cell.rviz` | `dual_fr_cell.launch.py`（`launch_rviz` 参数，默认 true） |
+| 双机工作台，不含 MoveIt | `fr_robot_driver/rviz/dual_cell.rviz` | `dual_fr_cell.launch.py`（`launch_rviz` 参数，默认 true） |
+| 双机工作台，MoveIt 规划 | `fr_moveit_config/config/dual_cell.rviz` | `fr_moveit_config` 的 `dual_cell.launch.py`（`launch_rviz` 参数，默认 true） |
+| 单机，MoveIt 规划 | `fr_moveit_config/config/moveit.rviz` | `fr_moveit_config/launch/moveit_rviz.launch.py` |
 | 单机可视化 | `fr_description/rviz/view_robot.rviz` | `fr_description/launch/view_robot.launch.py` |
 
-安装后位于 `share/<包>/rviz/`，也可手动打开：
+安装后位于 `share/<包>/` 下同名目录，也可手动打开：
 
 ```bash
 # 双机工作台（需先启动 dual_fr_cell，或手动打开对应话题）
 rviz2 -d $(ros2 pkg prefix fr_robot_driver)/share/fr_robot_driver/rviz/dual_cell.rviz
 ```
 
-`dual_cell.rviz` 的结构（Fixed Frame = `world`）：
+`fr_robot_driver/rviz/dual_cell.rviz` 的结构（Fixed Frame = `world`）：
 
 - **Grid** — 台面坐标参考
 - **TF** — 全帧关闭（减噪）+ **TF Key Frames** 只显示关键帧：
@@ -274,6 +288,7 @@ include/ src/
   emergency_link                    联动急停：~/emergency_stop 的收发
   fk_checker                        法兰核对（KDL）
   triple_buffer、spsc_ring          无锁三缓与单生产者单消费者环形队列
+  thread_priority                   网络线程的 SCHED_FIFO 设置
 test/                               对 fr_client_library 假控制器的插件测试与基础件测试
 config/controllers.yaml             控制器配置（令牌模板）
 config/initial_positions.yaml       单机初始位形
@@ -283,7 +298,7 @@ launch/dual_fr_cell.launch.py       双机工作台（含台面 rsp + RViz）
 rviz/dual_cell.rviz                 工作台可视化配置
 ```
 
-## 踩坑记录（本环境 Jazzy / ros2_control 4.48.1，源码在 `references/ros2_control`）
+## 踩坑记录（本环境 Jazzy / ros2_control 4.50.0，源码在 `references/ros2_control`）
 
 - `<ros2_control type=...>` 必须小写 `"system"`：大小写比较敏感，写错会静默
   跳过组件并报误导性的 "Wrong state or command interface configuration"

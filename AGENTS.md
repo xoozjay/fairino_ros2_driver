@@ -10,12 +10,13 @@ ros2_control 驱动 `fr_robot_driver`、自研 C++ 客户端库 `fr_client_libra
 
 ## 常用命令
 
-- **Check（每次提交前必须通过）：`./scripts/check.sh`** —— 构建本仓库全部包并运行 gtest；
+- **Check（每次提交前必须通过）：`./scripts/check.sh`** —— 构建本仓库全部包并运行测试（gtest 与 pytest）；
   从零验证同一工作区用 `rm -rf build install` 后再跑同一条命令
 - Build：工作区根目录 `colcon build`（默认 symlink-install + ccache + compile_commands，
   见 `/etc/colcon/defaults.yaml`）；单包 `colcon build --packages-up-to fr_robot_driver`
 - Run：`ros2 launch fr_robot_driver fr_control.launch.py`（默认 mock）；
-  仿真器/真机加 `use_mock_hardware:=false ip:=$FR_ROBOT_IP`
+  仿真器/真机加 `use_mock_hardware:=false ip:=$FR_ROBOT_IP`。
+  双机加 MoveIt：`ros2 launch fr_moveit_config dual_cell.launch.py`；真机加 `use_mock_hardware:=false alice_ip:=… bob_ip:=…`
 - Logs：`log/latest_test/`、`build/<pkg>/Testing/Temporary/LastTest.log`、`~/.ros/log/`
 - Environment：容器内工作区为 `/workspace/chemistry_os2_ws`；宿主用 `./dev shell`、`./dev run <cmd>`。
   控制器（真机，或仿真器 `192.168.58.2`）的 20004 与 8080 端口同时只服务一个客户端，驱动运行时 `fr_probe` 等工具连不上
@@ -44,13 +45,15 @@ ros2_control 驱动 `fr_robot_driver`、自研 C++ 客户端库 `fr_client_libra
 | [docs/plans/](docs/plans/) | 大改动的计划 |
 | [docs/architecture.md](docs/architecture.md) | 架构图（Mermaid）：包、ROS 图、驱动线程、普通指令线程状态机、控制周期、生命周期与启动时序 |
 | [docs/sdk_quirks.md](docs/sdk_quirks.md) | 版本锁定；SDK 与固件（3.8.4）陷阱清单与驱动设计约束 |
-| [docs/fault_handling.md](docs/fault_handling.md) | ros2_control 的故障机制、故障分级、生命周期、恢复与停下的流程 |
+| [docs/fault_handling.md](docs/fault_handling.md) | ros2_control 的故障机制、故障分级、急停与联动急停、生命周期、恢复与停下的流程 |
 | [docs/extension_pattern.md](docs/extension_pattern.md) | 扩展方式与验证命令 |
 | [docs/robot_dh_params.md](docs/robot_dh_params.md) | 各型号 D-H 参数（flange_offset 以此为准） |
 | [docs/vendor_urdf_issues.md](docs/vendor_urdf_issues.md) | vendor URDF 已知问题（已被 fr_description 吸收） |
 | [fr_description/README.md](fr_description/README.md) | 描述包架构、用法、新增型号、命名规范化 |
 | [fr_client_library/README.md](fr_client_library/README.md) | 接口解析库的模块、假控制器、工具 `fr_probe` |
 | [fr_robot_driver/README.md](fr_robot_driver/README.md) | 用法与 launch 参数、真机操作（激活、停下）、接口、夹爪、验证、双机工作台、Jazzy 踩坑 |
+| [fr_moveit_config/README.md](fr_moveit_config/README.md) | 单臂与双臂的 MoveIt 用法、自碰撞表的生成 |
+| [gripper_dahuan_pgi140/README.md](gripper_dahuan_pgi140/README.md) | PGI-140 描述包的用法与安装位姿 |
 | `references/fairino_vendor/` | 上游 [frcobot_ros2](https://github.com/FAIR-INNOVATION/frcobot_ros2) 的 URDF/mesh 与 MoveIt 配置，只读基线 |
-| `references/ros2_control/` | 本环境 ros2_control 4.48.1 源码，疑难报错先查它 |
+| `references/ros2_control/` | 本环境 ros2_control 4.50.0 源码，疑难报错先查它；重建镜像后若所装版本变了，两者一起换 |
 | `references/Universal_Robots_ROS2_Tutorials/` | 架构范本 |

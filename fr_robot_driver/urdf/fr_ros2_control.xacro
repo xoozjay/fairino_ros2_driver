@@ -7,7 +7,7 @@
     Joint names are constructed with tf_prefix exactly like in the
     fr_description macro, so the hardware interfaces match the URDF joints.
 
-    NOTE ros2_control conventions (verified against ros2_control 4.48.1 source
+    NOTE ros2_control conventions (verified against ros2_control 4.50.0 source
     in references/ros2_control):
       - <ros2_control type=...> must be lowercase ("system"); the comparison
         in ResourceManager::load_urdf is case-sensitive, wrong case silently
@@ -29,7 +29,7 @@
       gripper_index           : real hardware only, the controller's gripper number (default 1)
 
     Both branches expose the same <gpio name="<tf_prefix>fr_status"> with one state interface,
-    fault_class (docs/fault_handling.md section 7), and <gpio name="<tf_prefix>speed_scaling"> with
+    fault_class (docs/fault_handling.md section 6), and <gpio name="<tf_prefix>speed_scaling"> with
     speed_scaling_factor, the joint_trajectory_controller's speed scaling (as ur_robot_driver): 1.0,
     and 0.0 on real hardware while the gripper is busy, so a trajectory waits instead of running
     ahead of an arm that cannot move (sdk_quirks G9). With the mock, mock_gpio_commands:=true adds

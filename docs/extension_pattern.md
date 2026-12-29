@@ -12,8 +12,13 @@
    - `visual_parameters.yaml` — 可视/碰撞 mesh（`package://fr_description/meshes/<model>/...`）
 2. mesh 放入 `meshes/<model>/`；
 3. **宏无需改动**（所有型号共享同一拓扑：6 关节 + flange + tool0）；
-4. 如需快捷可视化，把型号加进 `launch/view_robot.launch.py` 的 `MODELS` 列表；
-5. 按下文验证。
+4. 把型号加进 `fr_description/launch/view_robot.launch.py` 的 `MODELS`，并更新 `fr_description/README.md` 与
+   `fr_moveit_config/README.md` 的型号列表；
+5. 真机：在 `fr_client_library/include/fr_client_library/robot_model.hpp` 的 `kKnownModels` 加控制箱型号字符串，否则 configure
+   拒绝（除非 `allow_unknown_model:=true`）；
+6. MoveIt：生成 `fr_moveit_config/config/<model>/collisions.srdf.xacro`（命令见该包 README），并加进
+   `fr_moveit_config/test/test_srdf.cpp` 的 `kModels`；
+7. 按下文验证。
 
 ## 组装到更大的单元（双臂/工作单元）
 
@@ -26,6 +31,9 @@ include 宏并多次实例化，`tf_prefix` 区分（这正是替换 vendor URDF
 <xacro:fr_robot parent="world" origin_xyz="1 0 0" tf_prefix="bob_" .../>
 ```
 
+现成的例子是 `fr_robot_driver/urdf/dual_cell.urdf.xacro`；两臂单元只换型号、位姿或夹爪时不必写 xacro，另给一份
+`cell_file`（`fr_robot_driver/README.md`“双机工作台 demo”）。
+
 ## 修改后必须验证
 
 ```bash
@@ -36,7 +44,8 @@ xacro src/fairino_ros2_driver/fr_description/urdf/fr.urdf.xacro \
   model:=<model> > /tmp/check.urdf && check_urdf /tmp/check.urdf
 
 # 2) 多机组装：宏实例化 ≥2 次的 xacro，同样 xacro + check_urdf，
-#    额外要求：无重复 link/joint 名
+#    额外要求：无重复 link/joint 名。例如：
+xacro src/fairino_ros2_driver/fr_robot_driver/urdf/dual_cell.urdf.xacro > /tmp/cell.urdf && check_urdf /tmp/cell.urdf
 ```
 
 要求：xacro 无报错、check_urdf 解析成功、frame 链末端为 `flange -> tool0`。

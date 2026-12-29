@@ -1,11 +1,11 @@
 # fr_moveit_config
 
-MoveIt 2 configuration and acceptance testing for Fairino robots.
+MoveIt 2 configuration for Fairino robots, one arm or the dual-robot cell.
 
 ## Features
 
 - **Parameterized configuration**: Single handwritten configuration package supporting all Fairino models (`fairino3_v5`, `fairino5_v5`, `fairino10_v5`, `fairino3_v6`, `fairino3_mt_v6`, `fairino5_v6`, `fairino10_v6`, `fairino16_v6`, `fairino20_v6`, `fairino30_v6`, `fr3wml`, `fr3wms`, `fr5wm`) and optional end-effector grippers (DH-Robotics `pgi140`). Known limit (TODO.md): a non-empty `tf_prefix` does not work yet with `move_group.launch.py`; the dual cell below is not affected.
-- **Planners**: Default OMPL planning pipeline with Pilz Industrial Motion Planner (`PTP`, `LIN`, `CIRC`, and sequence execution capability `sequence_move_group`).
+- **Planners**: Default OMPL planning pipeline with Pilz Industrial Motion Planner (`PTP`, `LIN`, `CIRC`, and the sequence capabilities `MoveGroupSequenceAction` / `MoveGroupSequenceService`).
 - **Safety**:
   - Finger-to-finger CAD self-collision is disabled per design.
   - Arm-to-gripper collisions are strictly preserved to catch dangerous configurations.
@@ -20,7 +20,7 @@ MoveIt 2 configuration and acceptance testing for Fairino robots.
 ros2 launch fr_robot_driver fr_control.launch.py model:=fairino5_v6 use_mock_hardware:=true
 
 # Or real robot
-ros2 launch fr_robot_driver fr_control.launch.py model:=fairino5_v6 ip:=192.168.58.2
+ros2 launch fr_robot_driver fr_control.launch.py model:=fairino5_v6 use_mock_hardware:=false ip:=$FR_ROBOT_IP
 ```
 
 ### 2. Launch MoveIt Move Group
@@ -29,9 +29,9 @@ ros2 launch fr_robot_driver fr_control.launch.py model:=fairino5_v6 ip:=192.168.
 ros2 launch fr_moveit_config move_group.launch.py model:=fairino5_v6
 ```
 
-Optional arguments:
+Optional arguments (give the same values as to `fr_control.launch.py`):
 - `model`: robot model (default `fairino5_v6`)
-- `tf_prefix`: link/joint prefix (default `""`)
+- `tf_prefix`: link/joint prefix (default `""`; does not work yet, see TODO.md)
 - `namespace`: ROS namespace (default `""`)
 - `gripper`: end-effector gripper (`none` or `pgi140`)
 
@@ -40,6 +40,8 @@ Optional arguments:
 ```bash
 ros2 launch fr_moveit_config moveit_rviz.launch.py model:=fairino5_v6
 ```
+
+It takes the same arguments as `move_group.launch.py`.
 
 ## Dual-Robot Cell
 
