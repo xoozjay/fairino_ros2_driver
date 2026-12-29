@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 #include <tuple>
@@ -94,6 +95,7 @@ FrRobotHardwareInterface::~FrRobotHardwareInterface()
     status_timer_->cancel();
     status_timer_.reset();
   }
+  emergency_link_.reset();
   gripper_action_srv_.reset();
   activate_srv_.reset();
   status_pub_.reset();
@@ -132,6 +134,10 @@ bool FrRobotHardwareInterface::parseParams()
     cmd_t_ms_ = getIntOr(p, "cmd_t_ms", 8);
     update_rate_hz_ = getIntOr(p, "update_rate_hz", 125);
     rt_priority_ = getIntOr(p, "rt_priority", 0);
+    std::istringstream peers(getParamOr(p, "emergency_peers", ""));
+    for (std::string topic; std::getline(peers, topic, ',');) {
+      emergency_peers_.push_back(topic);
+    }
     pause_when_idle_ = getBoolOr(p, "pause_when_idle", true);
 
     allow_unverified_version_ = getBoolOr(p, "allow_unverified_version", false);
@@ -335,6 +341,15 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_init(
     std::chrono::milliseconds(100),
     std::bind(&FrRobotHardwareInterface::statusTimerCallback, this), cbg_status_);
 
+  emergency_link_ = std::make_unique<EmergencyLink>(
+    *plugin_node_, emergency_peers_, [this]() {
+      // On this hardware the emergency stop cuts the control box's power, so it shows as a lost link
+      // (class 3), which lasts until the operator configures the hardware again.
+      return classifyFault(
+        state_receiver_->readExec(), expected_link_loss_count_.load(std::memory_order_acquire),
+        false) >= 2;
+    });
+
   if (has_gripper_) {
     cbg_activate_ =
       plugin_node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
@@ -429,6 +444,12 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_activate(
     RCLCPP_ERROR(get_logger(), "on_activate rejected: emergency stop active");
     return CallbackReturn::FAILURE;
   }
+  if (emergency_link_->active()) {
+    RCLCPP_ERROR(
+      get_logger(), "on_activate rejected: emergency stop of %s",
+      emergency_link_->describe().c_str());
+    return CallbackReturn::FAILURE;
+  }
   if (!cmd_worker_->waitForNoSession(std::chrono::milliseconds(3000))) {
     RCLCPP_ERROR(
       get_logger(), "on_activate rejected: CommandWorker did not return to NoSession within 3s");
@@ -511,8 +532,17 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_deactivate
   return CallbackReturn::SUCCESS;
 }
 
+int FrRobotHardwareInterface::faultClass(const StateSnapshot & snap) const
+{
+  const int own = classifyFault(
+    snap, expected_link_loss_count_.load(std::memory_order_acquire),
+    protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None);
+  return own < 2 && emergency_link_->active() ? 2 : own;
+}
+
 void FrRobotHardwareInterface::stopStreamUnlessFaulted()
 {
+  // Own faults only: in a peer's emergency this controller is healthy and has to be stopped.
   // readRt(): lifecycle callbacks and read()/write() never run concurrently (component mutex).
   const int fault = classifyFault(
     state_receiver_->readRt(), expected_link_loss_count_.load(std::memory_order_acquire), false);
@@ -533,9 +563,7 @@ FrRobotHardwareInterface::return_type FrRobotHardwareInterface::read(
   const rclcpp::Time &, const rclcpp::Duration &)
 {
   const StateSnapshot & snap = state_receiver_->readRt();
-  const uint64_t expected_losses = expected_link_loss_count_.load(std::memory_order_acquire);
-  const bool pstop = protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None;
-  const int fc = classifyFault(snap, expected_losses, pstop);
+  const int fc = faultClass(snap);
 
   std::ignore = set_state(fault_class_state_, static_cast<double>(fc), false);
   if (fc == 3) {
@@ -572,9 +600,7 @@ FrRobotHardwareInterface::return_type FrRobotHardwareInterface::write(
   const rclcpp::Time &, const rclcpp::Duration &)
 {
   const StateSnapshot & snap = state_receiver_->readRt();
-  const int fc = classifyFault(
-    snap, expected_link_loss_count_.load(std::memory_order_acquire),
-    protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None);
+  const int fc = faultClass(snap);
   if (fc != 0 || cmd_worker_->sessionFaultStopped()) {
     cmd_worker_->notifyFault();
     return return_type::DEACTIVATE;
@@ -667,6 +693,12 @@ void FrRobotHardwareInterface::handleGripperActivate(
     return;
   }
 
+  if (emergency_link_->active()) {
+    res->success = false;
+    res->message = "emergency stop of " + emergency_link_->describe();
+    return;
+  }
+
   if (classifyRobotFault(snap.raw) != 0) {
     res->success = false;
     res->message = "robot fault active: " + describeRobotFault(snap.raw);
@@ -708,9 +740,7 @@ rclcpp_action::GoalResponse FrRobotHardwareInterface::handleGripperGoal(
   }
 
   const StateSnapshot snap = state_receiver_->readExec();
-  const int fc = classifyFault(
-    snap, expected_link_loss_count_.load(std::memory_order_acquire),
-    protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None);
+  const int fc = faultClass(snap);
   if (fc != 0 || !isGripperActive(snap.raw, gripper_index_) || snap.raw.gripper_fault != 0) {
     RCLCPP_WARN(get_logger(), "Gripper goal rejected: gripper unavailable (fc=%d)", fc);
     return rclcpp_action::GoalResponse::REJECT;
@@ -761,9 +791,7 @@ void FrRobotHardwareInterface::gripperTimerCallback()
 {
   const StateSnapshot snap = state_receiver_->readExec();
   const HardwareState hs = hw_state_.load(std::memory_order_acquire);
-  const int fc = classifyFault(
-    snap, expected_link_loss_count_.load(std::memory_order_acquire),
-    protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None);
+  const int fc = faultClass(snap);
 
   if (hs != HardwareState::Active || fc != 0 ||
       !isGripperActive(snap.raw, gripper_index_) || snap.raw.gripper_fault != 0)
@@ -815,6 +843,7 @@ void FrRobotHardwareInterface::statusTimerCallback()
   in.cmd_state = cmd_worker_->state();
   in.gripper_busy = cmd_worker_->isGripperBusy();
   in.protective_stop = protective_stop_.load(std::memory_order_acquire);
+  in.peer_emergency = emergency_link_->describe();
   in.expected_link_loss_count = expected_link_loss_count_.load(std::memory_order_acquire);
   in.gripper_command_failures = cmd_worker_->gripperCommandFailures();
   in.now_steady = std::chrono::steady_clock::now();

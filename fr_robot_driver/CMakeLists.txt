@@ -11,10 +11,12 @@ find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
+find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED
   src/command_worker.cpp
+  src/emergency_link.cpp
   src/fk_checker.cpp
   src/fr_robot_hardware_interface.cpp
   src/gripper_slot.cpp
@@ -37,6 +39,7 @@ target_link_libraries(${PROJECT_NAME}
     rclcpp_lifecycle::rclcpp_lifecycle
     ${control_msgs_TARGETS}
     ${diagnostic_msgs_TARGETS}
+    ${std_msgs_TARGETS}
     ${std_srvs_TARGETS}
   PRIVATE
     kdl_parser::kdl_parser
@@ -88,5 +91,6 @@ ament_export_dependencies(
   rclcpp
   rclcpp_action
   rclcpp_lifecycle
+  std_msgs
   std_srvs)
 ament_package()

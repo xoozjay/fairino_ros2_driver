@@ -42,7 +42,9 @@ def launch_setup(context, *args, **kwargs):
         'joint_states_topic': '/joint_states',
     }
 
-    def robot(name, ip):
+    linked_estop = LaunchConfiguration('linked_estop').perform(context).lower() in ('true', '1')
+
+    def robot(name, ip, peer):
         arm = cell[name]
         return IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
@@ -54,14 +56,16 @@ def launch_setup(context, *args, **kwargs):
                 'model': arm['model'],
                 'gripper': arm['gripper'],
                 'ip': ip or '192.168.58.2',   # only read by the real-hardware branch
+                'emergency_peers':
+                    f'/{peer}/{peer}_fr_robot_hw/emergency_stop' if linked_estop else '',
                 'world_origin_xyz': arm['xyz'],
                 'world_origin_rpy': arm['rpy'],
             }.items(),
         )
 
     actions = [
-        robot('alice', alice_ip),
-        robot('bob', bob_ip),
+        robot('alice', alice_ip, peer='bob'),
+        robot('bob', bob_ip, peer='alice'),
 
         # Static workbench description (world + table), its own rsp
         Node(
@@ -95,6 +99,9 @@ def generate_launch_description():
                               description='model, base pose and gripper of alice and bob'),
         DeclareLaunchArgument('use_mock_hardware', default_value='true'),
         DeclareLaunchArgument('launch_rviz', default_value='true'),
+        DeclareLaunchArgument('linked_estop', default_value='true',
+                              description='real hardware: an emergency stop of one arm, or losing it, '
+                                          'puts the other one into emergency stop too'),
         DeclareLaunchArgument('alice_ip', default_value='',
                               description='real hardware: controller address of alice'),
         DeclareLaunchArgument('bob_ip', default_value='',

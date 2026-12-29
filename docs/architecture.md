@@ -128,6 +128,7 @@ flowchart LR
     mg -->|"action /&lt;ns&gt;/joint_trajectory_controller/<br/>follow_joint_trajectory"| jtc
     mg -->|"action /&lt;ns&gt;/gripper_controller/gripper_cmd"| node
 
+    node <-->|"~/emergency_stop（Bool，20 ms）<br/>仅 emergency_peers 非空时订阅对方"| peer["同单元另一台机器的<br/>插件节点"]
     node -->|"~/status<br/>DiagnosticStatus，transient_local"| obs(["rqt_runtime_monitor<br/>上层监控"])
     opr(["操作者"]) -->|"~/gripper/activate（Trigger）"| node
 ```
@@ -163,7 +164,7 @@ flowchart LR
 | 线程 | 做什么 | 会阻塞吗 |
 |---|---|---|
 | 实时线程（controller_manager） | `read()`：取本线程那份三缓的快照、更新接口；`write()`：把变化的点位放进环形队列 | 不会：无锁、不分配内存、不做网络 |
-| 执行器线程（多线程执行器） | 生命周期回调；夹爪服务、action、`~/status` 定时器（各在独立的回调组）。网络请求交给普通指令线程，带截止时刻等结果 | 只在非实时回调里等 |
+| 执行器线程（多线程执行器） | 生命周期回调；夹爪服务、action、`~/status` 定时器、`~/emergency_stop` 收发（各在独立的回调组）。对方的急停以原子的“最近一次正常上报时刻”交给实时线程，执行器停顿时按急停处理。网络请求交给普通指令线程，带截止时刻等结果 | 只在非实时回调里等 |
 | 状态帧线程 | 从 `on_init` 起连着 20004；解析成裁剪后的状态，写三个读者各自的三缓；超时写入“链路断开”快照并给断开计数加一；断开后每 2 s 重连 | 只在 socket 上等 |
 | 普通指令线程 | 状态机（第 5 节）；全部 XML-RPC 从这里发 | 每次调用等应答 |
 | 即时指令线程 | 停用或保护停止时立即发 STOP，不等在途的 `ServoJ`；再应普通指令线程的要求补发一次 | 等回执 |
@@ -227,11 +228,11 @@ flowchart TD
     R0([read]) --> R1{"快照为链路断开，<br/>或断开计数变了?"}
     R1 -->|是| RC["fault_class = 3<br/>return ERROR → on_error → Unconfigured"]
     R1 -->|否| R2["按故障字段分级，发布关节、fault_class、<br/>speed_scaling（夹爪忙时 0）、夹爪开度"]
-    R2 --> R3{"有故障?"}
+    R2 --> R3{"有故障或联动急停?"}
     R3 -->|是| R4["唤醒普通指令线程停发"] --> ROK([return OK])
     R3 -->|否| ROK
 
-    W0([write，仅 Active]) --> W1{"有故障、保护停止，<br/>或会话已因故障结束?"}
+    W0([write，仅 Active]) --> W1{"有故障、联动急停、保护停止，<br/>或会话已因故障结束?"}
     W1 -->|是| WD["return DEACTIVATE → Inactive<br/>controller_manager 停用 JTC"]
     W1 -->|否| W2{"夹爪待发 / 夹爪?"}
     W2 -->|"待发：点位变了"| W3["撤销夹爪待发"] --> W4
@@ -255,7 +256,7 @@ flowchart TD
 |---|---|---|
 | `on_init` | 主线程 | 读 `<hardware>` 参数、核对 URDF 接口、建 KDL 链；创建并启动三个网络线程（20004 从此一直连着）；建插件节点 |
 | `on_configure` | 执行器 | 普通指令线程：连 20003 → `GetSoftwareVersion`（白名单、型号）→ 读推送周期，设链路断开超时 max(3 × 周期, 100 ms) → 等新鲜帧 → 法兰核对 → 读负载与 TCP 记日志 → 连 8080 |
-| `on_activate` | 执行器 | 无新鲜帧、急停、普通指令线程 3 s 内未回到无会话 → 拒绝；`ResetAllError`，等故障清除（最多 1 s）；法兰核对；命令接口与“上一条点位”设为实际位置；`ServoMoveStart` → Paused。第 2 步之后失败则请求停用 |
+| `on_activate` | 执行器 | 无新鲜帧、急停、联动急停、普通指令线程 3 s 内未回到无会话 → 拒绝；`ResetAllError`，等故障清除（最多 1 s）；法兰核对；命令接口与“上一条点位”设为实际位置；`ServoMoveStart` → Paused。第 2 步之后失败则请求停用 |
 | `on_deactivate` | 实时或执行器 | 置停用标志 → Stopping |
 | `on_error` | 实时 | 置标志；返回 SUCCESS → Unconfigured |
 | `on_cleanup`、`on_shutdown` | 执行器 | 置 cleanup 标志，普通指令线程回到 Idle 时关闭 20003、8080 → Offline |
@@ -318,3 +319,7 @@ flowchart TB
 ros2_control 不做碰撞检查，双臂之间的安全靠规划层：`fr_moveit_config` 的 `dual_move_group.launch.py` 用一份含台面与
 两臂的 URDF 规划。经 `move_group` 执行的轨迹会排队，两臂不同时动。`dual_cell.launch.py` 同时启动驱动与 MoveIt，保证两边
 用同一份单元文件。
+
+急停联动在驱动之间直接进行：两个插件节点互相订阅 `~/emergency_stop`，把对方的急停并入自己的故障分级，之后走本机急停的同一条
+路径（[fault_handling.md](fault_handling.md) 第二节）。没有居中的监视节点。ros2_control 自带的硬件组联动只在同一个
+controller_manager 内有效，这里每台机械臂各有一个，所以用不上。

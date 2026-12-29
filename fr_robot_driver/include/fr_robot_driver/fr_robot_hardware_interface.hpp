@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "control_msgs/action/parallel_gripper_command.hpp"
 #include "diagnostic_msgs/msg/diagnostic_status.hpp"
 #include "fr_robot_driver/command_worker.hpp"
+#include "fr_robot_driver/emergency_link.hpp"
 #include "fr_robot_driver/fk_checker.hpp"
 #include "fr_robot_driver/gripper_slot.hpp"
 #include "fr_robot_driver/instant_worker.hpp"
@@ -57,6 +59,9 @@ private:
   bool parseParams();
   bool validateInterfaces() const;
   void cacheInterfaceHandles();
+  // The state of the whole machine, own faults and the cell's emergency stop. Everything that
+  // accepts or sends a command goes by this. RT-safe.
+  int faultClass(const StateSnapshot & snap) const;
   // Immediate STOP, unless a fault has already made the controller stop by itself.
   void stopStreamUnlessFaulted();
 
@@ -77,6 +82,7 @@ private:
   uint16_t state_port_ = 20004;
   uint16_t rpc_port_ = 20003;
   uint16_t instant_port_ = 8080;
+  std::vector<std::string> emergency_peers_;
   int cmd_t_ms_ = 8;
   int update_rate_hz_ = 125;
   int decimation_ = 1;
@@ -133,6 +139,7 @@ private:
   // ROS entities hosted on <ns>/<p>fr_robot_hw:
   rclcpp::Executor::WeakPtr executor_weak_;
   rclcpp::Node::SharedPtr plugin_node_;
+  std::unique_ptr<EmergencyLink> emergency_link_;
   rclcpp::CallbackGroup::SharedPtr cbg_activate_;
   rclcpp::CallbackGroup::SharedPtr cbg_gripper_action_;
   rclcpp::CallbackGroup::SharedPtr cbg_status_;

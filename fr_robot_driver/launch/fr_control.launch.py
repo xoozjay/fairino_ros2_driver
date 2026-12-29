@@ -37,6 +37,7 @@ def launch_setup(context, *args, **kwargs):
     world_origin_rpy = LaunchConfiguration('world_origin_rpy').perform(context)
     launch_rviz = LaunchConfiguration('launch_rviz').perform(context).lower() in ('true', '1')
     ip = LaunchConfiguration('ip').perform(context)
+    emergency_peers = LaunchConfiguration('emergency_peers').perform(context)
     cmd_t_ms = int(LaunchConfiguration('cmd_t_ms').perform(context))
     rt_priority = LaunchConfiguration('rt_priority').perform(context)
     allow_unverified = LaunchConfiguration('allow_unverified_version').perform(context)
@@ -63,6 +64,7 @@ def launch_setup(context, *args, **kwargs):
         ' initial_positions_file:=', initial_positions_file,
         ' mock_gpio_commands:=', mock_gpio_commands,
         ' ip:=', ip,
+        ' emergency_peers:=', emergency_peers if emergency_peers else "''",
         ' cmd_t_ms:=', str(cmd_t_ms),
         ' rt_priority:=', rt_priority,
         ' update_rate_hz:=', str(real_update_rate),
@@ -195,6 +197,9 @@ def generate_launch_description():
         DeclareLaunchArgument('launch_rviz', default_value='false'),
         DeclareLaunchArgument('ip', default_value='192.168.58.2',
                               description='controller address (real hardware only)'),
+        DeclareLaunchArgument('emergency_peers', default_value='',
+                              description='real hardware only: comma-separated ~/emergency_stop topics '
+                                          'of the machines that share the emergency stop'),
         DeclareLaunchArgument('cmd_t_ms', default_value='8',
                               description='ServoJ cmdT in whole ms; the controller manager runs at 1000/cmd_t_ms Hz'),
         DeclareLaunchArgument('rt_priority', default_value='0',

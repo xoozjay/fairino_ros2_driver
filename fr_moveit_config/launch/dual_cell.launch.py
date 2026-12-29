@@ -32,12 +32,16 @@ def generate_launch_description():
                               description='real hardware: controller address of alice'),
         DeclareLaunchArgument('bob_ip', default_value='',
                               description='real hardware: controller address of bob'),
+        DeclareLaunchArgument('linked_estop', default_value='true',
+                              description='real hardware: an emergency stop of one arm, or losing it, '
+                                          'puts the other one into emergency stop too'),
         DeclareLaunchArgument('launch_rviz', default_value='true'),
         include(DRIVER_SHARE, 'dual_fr_cell.launch.py',
                 cell_file=cell_file,
                 use_mock_hardware=LaunchConfiguration('use_mock_hardware'),
                 alice_ip=LaunchConfiguration('alice_ip'),
                 bob_ip=LaunchConfiguration('bob_ip'),
+                linked_estop=LaunchConfiguration('linked_estop'),
                 launch_rviz='false'),   # MoveIt's RViz shows the cell too
         include(MOVEIT_SHARE, 'dual_move_group.launch.py',
                 cell_file=cell_file,

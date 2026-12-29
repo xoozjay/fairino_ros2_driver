@@ -53,12 +53,16 @@ bool StatusReporter::evaluate(
     } else {
       fault_class = classifyFault(in.snap, in.expected_link_loss_count, in.protective_stop != ProtectiveStop::None);
     }
+    if (fault_class < 2 && !in.peer_emergency.empty()) {
+      fault_class = 2;
+    }
     if (fault_class == 3) {
       level = DiagnosticStatus::ERROR;
       message = "link down (possible controller power off)";
     } else if (fault_class == 2) {
       level = DiagnosticStatus::ERROR;
-      message = "emergency stop: " + describeRobotFault(in.snap.raw);
+      message = "emergency stop: " +
+        (in.snap.raw.emergency_stop != 0 ? describeRobotFault(in.snap.raw) : in.peer_emergency);
     } else if (fault_class == 1) {
       level = DiagnosticStatus::ERROR;
       std::string detail = describeRobotFault(in.snap.raw);

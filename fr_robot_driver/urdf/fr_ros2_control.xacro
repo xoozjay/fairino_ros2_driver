@@ -37,6 +37,8 @@
 
     Real hardware (fr_robot_driver/FrRobotHardwareInterface) parameters:
       ip                         : controller address (default 192.168.58.2)
+      emergency_peers            : comma-separated ~/emergency_stop topics of the machines that share
+                                   the emergency stop with this one (default none)
       cmd_t_ms                   : ServoJ cmdT in whole ms (default 8)
       rt_priority                : SCHED_FIFO priority (1-99) of the ServoJ and STOP threads; 0 = off (default)
       update_rate_hz             : controller_manager update rate; update_rate_hz * cmd_t_ms / 1000
@@ -114,6 +116,7 @@
       mock_sensor_commands:='false'
       mock_gpio_commands:='false'
       ip:='192.168.58.2'
+      emergency_peers:=''
       cmd_t_ms:=8
       rt_priority:=0
       update_rate_hz:=125
@@ -143,6 +146,7 @@
           <plugin>fr_robot_driver/FrRobotHardwareInterface</plugin>
           <param name="tf_prefix">${tf_prefix}</param>
           <param name="ip">${ip}</param>
+          <param name="emergency_peers">${emergency_peers}</param>
           <param name="cmd_t_ms">${cmd_t_ms}</param>
           <param name="rt_priority">${rt_priority}</param>
           <param name="update_rate_hz">${update_rate_hz}</param>

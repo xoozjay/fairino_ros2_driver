@@ -31,6 +31,7 @@ using GripperAction = control_msgs::action::ParallelGripperCommand;
 
 struct GripperRig
 {
+  std::string ns;  // "" or "/<namespace>"
   std::unique_ptr<fr_client_library::FakeController> ctrl;
   std::shared_ptr<rclcpp::executors::MultiThreadedExecutor> executor;
   std::thread spin_thread;
@@ -54,6 +55,7 @@ struct GripperRig
     ctrl->setVersionInfo("FR5-V1-002(V6.0)", "v3.8.4.2", "v3.8.4");
     ctrl->setState(fr_robot_driver::test_support::makeHealthyZeroFrame());
 
+    ns = opt.ns.empty() ? "" : "/" + opt.ns;
     opt.has_gripper = true;
     opt.state_port = ctrl->statePort();
     opt.rpc_port = ctrl->rpcPort();
@@ -69,7 +71,7 @@ struct GripperRig
     executor->add_node(client_node);
 
     status_sub = client_node->create_subscription<diagnostic_msgs::msg::DiagnosticStatus>(
-      "/fr_robot_hw/status", rclcpp::QoS(10).transient_local(),
+      ns + "/fr_robot_hw/status", rclcpp::QoS(10).transient_local(),
       [this](diagnostic_msgs::msg::DiagnosticStatus::SharedPtr msg) {
         std::lock_guard<std::mutex> lock(status_mu);
         statuses.push_back(*msg);
@@ -135,7 +137,8 @@ struct GripperRig
 
   std_srvs::srv::Trigger::Response callActivateGripper()
   {
-    auto cli = client_node->create_client<std_srvs::srv::Trigger>("/fr_robot_hw/gripper/activate");
+    auto cli = client_node->create_client<std_srvs::srv::Trigger>(
+      ns + "/fr_robot_hw/gripper/activate");
     EXPECT_TRUE(cli->wait_for_service(2s));
     auto fut = cli->async_send_request(std::make_shared<std_srvs::srv::Trigger::Request>());
     EXPECT_EQ(fut.wait_for(5s), std::future_status::ready);
@@ -652,3 +655,156 @@ TEST_F(DriverGripperAndStatusTest, ReactivateAbortsPendingGoalAndLinkLossDuringG
 }
 
 }  // namespace
+
+namespace
+{
+/// Two machines that share the emergency stop, each with its own control loop.
+struct LinkedRig : GripperRig
+{
+  std::atomic<bool> run{false};
+  std::atomic<bool> move_arm{false};
+  std::thread control_loop;
+
+  void start(const std::string & name, const std::string & peer)
+  {
+    fr_robot_driver::test_support::UrdfOptions opt;
+    opt.ns = name;
+    opt.emergency_peers = "/" + peer + "/fr_robot_hw/emergency_stop";
+    setup(opt);
+    ctrl->modifyState([](auto & f) {
+      f.gripper_active = 1;
+      f.gripper_position = 50;
+      f.gripper_motiondone = 1;
+    });
+    ASSERT_EQ(hw->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    run = true;
+    control_loop = std::thread([this]() {
+          double pos = 0.0;
+          while (run) {
+            if (move_arm) {
+              pos += 0.1 * kDegToRad;
+              setCmd("shoulder_pan_joint/position", pos);
+            }
+            const auto now = clock->now();
+            const auto period = rclcpp::Duration::from_seconds(0.008);
+            hw->read(now, period);
+            // As ros2_control's ResourceManager::write() does
+            if (hw->write(now, period) == hardware_interface::return_type::DEACTIVATE) {
+              hw->deactivate();
+            }
+            std::this_thread::sleep_for(8ms);
+          }
+        });
+  }
+
+  ~LinkedRig()
+  {
+    run = false;
+    if (control_loop.joinable()) {
+      control_loop.join();
+    }
+  }
+
+  bool activate()
+  {
+    return hw->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE;
+  }
+
+  bool waitInactive()
+  {
+    return waitUntil([this]() {
+               return hw->get_lifecycle_id() ==
+                      lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE;
+             }, 1000ms);
+  }
+
+  bool acceptsGripperGoal()
+  {
+    auto client = rclcpp_action::create_client<GripperAction>(
+      client_node, ns + "/gripper_controller/gripper_cmd");
+    EXPECT_TRUE(client->wait_for_action_server(2s));
+    GripperAction::Goal goal;
+    goal.command.position = {0.03};
+    return client->async_send_goal(goal).get() != nullptr;
+  }
+};
+}  // namespace
+
+class LinkedEmergencyStopTest : public DriverGripperAndStatusTest
+{
+protected:
+  void SetUp() override
+  {
+    left.start("left", "right");
+    right = std::make_unique<LinkedRig>();
+    right->start("right", "left");
+    ASSERT_TRUE(waitUntil([this]() {return left.activate();}, 3000ms, 50ms));
+    ASSERT_TRUE(waitUntil([this]() {return right->activate();}, 3000ms, 50ms));
+  }
+
+  LinkedRig left;
+  std::unique_ptr<LinkedRig> right;
+};
+
+TEST_F(LinkedEmergencyStopTest, EmergencyStopOfOneMachineStopsAllCommandsOfTheOther)
+{
+  left.move_arm = true;
+  ASSERT_TRUE(waitUntil([this]() {return left.ctrl->callCount("ServoJ") > 20;}));
+
+  right->ctrl->modifyState([](auto & f) {f.EmergencyStop = 1;});
+  ASSERT_TRUE(left.waitInactive());
+  EXPECT_TRUE(waitUntil([this]() {return left.ctrl->stopCount() >= 1;}));
+  EXPECT_DOUBLE_EQ(left.getState("fr_status/fault_class"), 2.0);
+  std::this_thread::sleep_for(100ms);
+  const auto servo_calls = left.ctrl->callCount("ServoJ");
+
+  // Neither arm nor gripper takes a command, whoever asks
+  EXPECT_FALSE(left.activate());
+  EXPECT_FALSE(left.acceptsGripperGoal());
+  left.ctrl->modifyState([](auto & f) {f.gripper_active = 0;});
+  std::this_thread::sleep_for(50ms);
+  const auto response = left.callActivateGripper();
+  EXPECT_FALSE(response.success);
+  EXPECT_NE(response.message.find("emergency stop"), std::string::npos) << response.message;
+  EXPECT_EQ(left.ctrl->callCount("ServoJ"), servo_calls);
+  EXPECT_TRUE(left.ctrl->moveGripperCalls().empty());
+  EXPECT_TRUE(left.ctrl->actGripperCalls().empty());
+
+  // Released: nothing resumes by itself, the operator activates each machine, in any order
+  left.move_arm = false;
+  right->ctrl->modifyState([](auto & f) {f.EmergencyStop = 0;});
+  std::this_thread::sleep_for(300ms);
+  EXPECT_EQ(left.hw->get_lifecycle_id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  EXPECT_TRUE(left.activate());
+  EXPECT_TRUE(right->activate());
+}
+
+TEST_F(LinkedEmergencyStopTest, OrdinaryFaultStaysLocal)
+{
+  right->ctrl->modifyState([](auto & f) {f.main_code = 1; f.collisionState = 1;});
+  ASSERT_TRUE(right->waitInactive());
+  std::this_thread::sleep_for(400ms);
+  EXPECT_EQ(left.hw->get_lifecycle_id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+  EXPECT_DOUBLE_EQ(left.getState("fr_status/fault_class"), 0.0);
+}
+
+TEST_F(LinkedEmergencyStopTest, PowerCutIsAnEmergencyUntilThatMachineIsConfiguredAgain)
+{
+  // What the emergency stop does on this hardware: the control box is gone from the network
+  right->ctrl->disconnectStateClients();
+  ASSERT_TRUE(left.waitInactive());
+  // The box is back (the driver reconnects), but nobody has recovered that machine yet
+  std::this_thread::sleep_for(400ms);
+  EXPECT_FALSE(left.activate());
+  ASSERT_TRUE(waitUntil([this]() {
+      return right->hw->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE;
+    }));
+  EXPECT_TRUE(waitUntil([this]() {return left.activate();}, 1000ms, 50ms));
+}
+
+TEST_F(LinkedEmergencyStopTest, LosingTheOtherDriverIsAnEmergency)
+{
+  right.reset();
+  EXPECT_TRUE(left.waitInactive());
+  EXPECT_FALSE(left.activate());
+}

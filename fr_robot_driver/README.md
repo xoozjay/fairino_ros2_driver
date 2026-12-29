@@ -42,6 +42,7 @@ ros2 launch fr_robot_driver dual_fr_cell.launch.py
 | `joint_states_topic` | `joint_states` | 多机共用一个话题时给 `/joint_states` |
 | `launch_rviz` | `false` | |
 | `ip` | `192.168.58.2` | 控制箱地址（仅真机） |
+| `emergency_peers` | 空 | 联动急停：同单元其他机器的 `~/emergency_stop` 话题，逗号分隔（仅真机；双机工作台自动填写） |
 | `cmd_t_ms` | `8` | `ServoJ` 的 cmdT（整毫秒）；controller_manager 以 1000 / `cmd_t_ms` Hz 运行 |
 | `rt_priority` | `0` | >0 时普通指令线程与即时指令线程用 `SCHED_FIFO`；没有权限则告警照常运行 |
 | `allow_unverified_version` | `false` | 放行白名单（3.8.3、3.8.4）之外的软件版本 |
@@ -63,7 +64,7 @@ ros2 control set_hardware_component_state <tf_prefix>fr_robot active
 ros2 control set_controller_state joint_trajectory_controller active
 ```
 
-激活拒绝的情形：无新鲜状态帧、状态帧报急停、复位后故障仍在（含未使能）、法兰核对失败、上一次停用的收尾
+激活拒绝的情形：无新鲜状态帧、状态帧报急停、联动的机器处于急停或失联、复位后故障仍在（含未使能）、法兰核对失败、上一次停用的收尾
 或夹爪运动 3 s 内没有结束（等待期间 `read()` 被跳过，`/joint_states` 不更新）。拒绝只是一条错误日志，进程与服务仍在线。
 
 **停下**：停用 JTC。它把命令留在最后一个点，机械臂停在那里，不回跳：
@@ -105,6 +106,7 @@ ros2_control 接口（mock 与真机同名）：
   - 20004 状态流从进程启动起一直连着，所以 cleanup、链路断开之后 `~/status` 仍显示控制箱自报的状态。此时以 `~/status` 为准：
     cleanup 之后 `joint_state_broadcaster` 发布的是冻结的值；链路断开（`read()` 出错）时 controller_manager 连
     `joint_state_broadcaster` 一起停用，`/joint_states`、`/dynamic_joint_states` 停发，`fault_class` 接口停在出错前的值
+- `~/emergency_stop`（`std_msgs/msg/Bool`，每 20 ms）：本机自身是否处于急停或断链，供联动急停使用
 - `~/gripper/activate`、`<ns>/gripper_controller/gripper_cmd`：见下节
 
 ## 夹爪（大寰 PGI-140）
@@ -125,7 +127,7 @@ ros2_control 接口（mock 与真机同名）：
 ros2 service call /<ns>/<tf_prefix>fr_robot_hw/gripper/activate std_srvs/srv/Trigger
 ```
 
-已激活、夹爪忙、机器人故障、保护停止、机械臂在动、未 configure、无新鲜状态帧时拒绝；夹爪故障不拒绝（激活就是清除夹爪
+已激活、夹爪忙、机器人故障、急停（含联动急停）、保护停止、机械臂在动、未 configure、无新鲜状态帧时拒绝；夹爪故障不拒绝（激活就是清除夹爪
 故障的办法）。等状态帧报激活且无故障，最多 3 s。激活状态属于控制箱，每次控制箱上电一次。
 
 **action 语义**：
@@ -193,6 +195,26 @@ alice 与 bob 的型号、基座位姿、夹爪写在 `config/dual_cell.yaml`；
 由单元级 launch 按场景传入。同时注意 ros2_control 本身不做碰撞检查
 （mock 会毫无阻拦地执行互穿轨迹），多机安全需要规划层（MoveIt，`fr_moveit_config` 的 `dual_cell.launch.py`）保证。
 
+### 真机：联动急停（`linked_estop`，默认开）
+
+一台急停、断链或驱动退出，另一台也进入急停：立即停下，硬件退到 Inactive，手臂与夹爪的指令全部拒绝。普通故障（碰撞、保护停止、
+拖动示教等）不联动。恢复：先恢复急停的那台，再由操作者激活另一台。规则见
+[docs/fault_handling.md](../docs/fault_handling.md) 第二节。
+
+- 只启动一台，或两台各干各的，用 `linked_estop:=false`；否则另一台不在线时，这一台无法激活
+- mock 不加载驱动插件，没有联动
+
+### 真机：两台共用一个外部急停
+
+联动急停是普通软件，不是安全功能：它依赖主机、网络和 ROS 都正常，也停不了已发出的夹爪运动。上真机前，还要接一个能同时停下两台的
+急停按钮：
+
+- 按钮要有 4 组常闭触点，每台控制箱用 2 组：拆掉该控制箱安全端子上 `EI0+`–`EI0-`、`EI1+`–`EI1-` 的出厂跳线，各串入一组触点
+  （官方手册“安全 I/O”，图 3.5-10、3.5-11）。触点不够时用安全继电器扩展
+- 两台控制箱的回路各自独立，不要串成一个回路，也不要共用触点；同一台的 `EI0` 与 `EI1` 也要分开
+- 急停用 `EI`，不用 `SI`：`SI` 是给安全门等防护装置用的安全停止，不切断机器人电源
+- 接好后分别确认：按下按钮，两台都断电停止。恢复时两台都要断电重启（见“真机：启动与操作”）
+
 ## RViz 配置在哪里
 
 | 场景 | 配置文件 | 由谁加载 |
@@ -249,6 +271,7 @@ include/ src/
   gripper_slot                      夹爪目标单槽位
   state_snapshot                    状态快照、故障分级、夹爪开度推断
   status_reporter                   ~/status 的内容与发布节奏
+  emergency_link                    联动急停：~/emergency_stop 的收发
   fk_checker                        法兰核对（KDL）
   triple_buffer、spsc_ring          无锁三缓与单生产者单消费者环形队列
 test/                               对 fr_client_library 假控制器的插件测试与基础件测试

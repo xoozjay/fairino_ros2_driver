@@ -16,6 +16,7 @@ struct UrdfOptions
 {
   std::string tf_prefix;
   std::string ns;
+  std::string emergency_peers;
   uint16_t state_port = 20004;
   uint16_t rpc_port = 20003;
   uint16_t instant_port = 8080;
@@ -139,6 +140,7 @@ inline std::string makeFairino5Urdf(const UrdfOptions & opt)
       <param name="tf_prefix">)" << p << R"(</param>
       <param name="namespace">)" << opt.ns << R"(</param>
       <param name="ip">127.0.0.1</param>
+      <param name="emergency_peers">)" << opt.emergency_peers << R"(</param>
       <param name="state_port">)" << opt.state_port << R"(</param>
       <param name="rpc_port">)" << opt.rpc_port << R"(</param>
       <param name="instant_port">)" << opt.instant_port << R"(</param>
