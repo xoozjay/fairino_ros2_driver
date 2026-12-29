@@ -275,8 +275,7 @@ sequenceDiagram
     L->>CM: 启动（update_rate = 1000 / cmd_t_ms，enforce_command_limits，<br/>组件初始状态 inactive）
     CM->>P: on_init（20004 开始连接）→ on_configure
     Note over CM,P: configure 失败：controller_manager 退出（快速失败）
-    L->>SP: joint_state_broadcaster（激活）
-    L->>SP: joint_trajectory_controller（--inactive）
+    L->>SP: 一个 spawner：joint_state_broadcaster（激活）、<br/>joint_trajectory_controller（--inactive）
     O->>CM: set_hardware_component_state fr_robot active
     CM->>P: on_activate（复位、法兰核对、ServoMoveStart）
     O->>CM: set_controller_state joint_trajectory_controller active

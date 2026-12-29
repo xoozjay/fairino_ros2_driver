@@ -123,35 +123,26 @@ def launch_setup(context, *args, **kwargs):
         ],
     )
 
-    # Declarative controllers, spawned after the controller_manager
-    jsb = Node(
-        package='controller_manager',
-        executable='spawner',
-        namespace=namespace,
-        arguments=['joint_state_broadcaster', '--param-file', processed_file],
-    )
-    jtc_args = ['joint_trajectory_controller', '--param-file', processed_file]
-    if not mock:
-        jtc_args = ['joint_trajectory_controller', '--inactive', '--param-file', processed_file]
-    jtc = Node(
-        package='controller_manager',
-        executable='spawner',
-        namespace=namespace,
-        arguments=jtc_args,
-    )
+    # One spawner loads all controllers: spawners run one at a time (they share a lock), and each new
+    # process first has to discover the controller_manager.
+    def controller(name, *options):
+        return ['--controller', name, '--param-file', processed_file, *options]
 
+    spawner_args = controller('joint_state_broadcaster')
+    # Real hardware: loaded but inactive, the operator activates it
+    spawner_args += controller('joint_trajectory_controller', *([] if mock else ['--inactive']))
     # The gripper action: the mock's parallel_gripper_action_controller; on real hardware the plugin
     # provides it under the same name and type (it knows when a grasp ends), see the README.
-    commanding = [jtc]
     if gripper != 'none' and mock:
-        commanding.append(Node(
-            package='controller_manager',
-            executable='spawner',
-            namespace=namespace,
-            arguments=['gripper_controller', '--param-file', processed_file],
-        ))
+        spawner_args += controller('gripper_controller')
+    spawner = Node(
+        package='controller_manager',
+        executable='spawner',
+        namespace=namespace,
+        arguments=spawner_args,
+    )
 
-    nodes = [rsp, control_node, jsb] + commanding
+    nodes = [rsp, control_node, spawner]
 
     # Optional: attach the robot base to a shared world frame
     if use_world_tf:
