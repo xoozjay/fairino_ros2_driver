@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="fr_dual_cell">
+  <!--
+    Semantic description of fr_robot_driver's urdf/dual_cell.urdf.xacro. Collisions between the two
+    arms, and between an arm and the workbench, stay enabled.
+  -->
+  <xacro:arg name="cell_file" default="$(find fr_robot_driver)/config/dual_cell.yaml"/>
+  <xacro:property name="cell" value="${xacro.load_yaml('$(arg cell_file)')}"/>
+
+  <xacro:include filename="$(find fr_moveit_config)/srdf/fr_arm.srdf.xacro"/>
+
+  <xacro:macro name="cell_arm" params="name">
+    <xacro:fr_arm model="${cell[name]['model']}" tf_prefix="${name}_" gripper="${cell[name]['gripper']}"/>
+    <!-- The base stands on the workbench -->
+    <disable_collisions link1="${name}_base_link" link2="table_top" reason="Adjacent"/>
+  </xacro:macro>
+
+  <xacro:cell_arm name="alice"/>
+  <xacro:cell_arm name="bob"/>
+
+  <!-- The workbench stands on its legs -->
+  <disable_collisions link1="table_top" link2="table_leg_fl" reason="Adjacent"/>
+  <disable_collisions link1="table_top" link2="table_leg_fr" reason="Adjacent"/>
+  <disable_collisions link1="table_top" link2="table_leg_rl" reason="Adjacent"/>
+  <disable_collisions link1="table_top" link2="table_leg_rr" reason="Adjacent"/>
+</robot>

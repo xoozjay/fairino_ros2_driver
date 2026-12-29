@@ -1,21 +1,15 @@
 # Copyright (c) 2026-present. fairino_ros2_driver contributors.
-# Dual-robot workbench demo cell (UR tutorials' my_dual_robot_cell pattern):
-# two Fairino robots on a 1.2 m x 1.8 m workbench, symmetric about the width
-# centerline, each 0.4 m from the center (default model: fairino5_v6).
+# Dual-robot cell: two Fairino robots, alice and bob, around a workbench (UR tutorials'
+# my_dual_robot_cell pattern). Models, base poses and grippers come from cell_file
+# (config/dual_cell.yaml), which fr_moveit_config reads too.
 #
-#   alice: x = -0.4, yaw 180 deg (faces +x, i.e. toward bob)
-#   bob  : x = +0.4, yaw   0 deg (faces -x, i.e. toward alice)
-#
-# At the ZERO configuration both arms stretch across the table and end up
-# inside each other's volume;
-# the workbench initial pose folds each arm up toward its own table end.
-#
-# ros2_control keeps one controller_manager per robot (namespace + tf_prefix),
-# so topics, controllers and TF frames never collide. A third, static
-# robot_state_publisher shows the workbench itself in RViz.
+# ros2_control keeps one controller_manager per robot (namespace + tf_prefix), so controllers and TF
+# frames never collide. Both arms publish to the same /joint_states, because MoveIt listens to a
+# single topic. A third, static robot_state_publisher shows the workbench itself in RViz.
 
 import os
 
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
@@ -29,7 +23,8 @@ PACKAGE = 'fr_robot_driver'
 
 def launch_setup(context, *args, **kwargs):
     pkg_share = get_package_share_directory(PACKAGE)
-    model = LaunchConfiguration('model').perform(context)
+    with open(LaunchConfiguration('cell_file').perform(context)) as f:
+        cell = yaml.safe_load(f)
     use_mock_hardware = LaunchConfiguration('use_mock_hardware').perform(context)
     launch_rviz = LaunchConfiguration('launch_rviz').perform(context).lower() in ('true', '1')
     alice_ip = LaunchConfiguration('alice_ip').perform(context)
@@ -39,31 +34,34 @@ def launch_setup(context, *args, **kwargs):
         raise RuntimeError('real hardware needs both addresses: alice_ip:=<ip> bob_ip:=<ip>')
 
     robot_args = {
-        'model': model,
         'use_mock_hardware': use_mock_hardware,
         # scene-specific initial pose (NOT the standalone ready pose)
         'initial_positions_file': os.path.join(
             pkg_share, 'config', 'workbench_initial_positions.yaml'),
         'use_world_tf': 'true',
+        'joint_states_topic': '/joint_states',
     }
 
-    def robot(namespace, tf_prefix, xyz, quat, ip):
+    def robot(name, ip):
+        arm = cell[name]
         return IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(pkg_share, 'launch', 'fr_control.launch.py')),
             launch_arguments={
                 **robot_args,
-                'namespace': namespace,
-                'tf_prefix': tf_prefix,
+                'namespace': name,
+                'tf_prefix': name + '_',
+                'model': arm['model'],
+                'gripper': arm['gripper'],
                 'ip': ip or '192.168.58.2',   # only read by the real-hardware branch
-                'world_origin_xyz': xyz,
-                'world_origin_quat': quat,
+                'world_origin_xyz': arm['xyz'],
+                'world_origin_rpy': arm['rpy'],
             }.items(),
         )
 
     actions = [
-        robot('alice', 'alice_', '-0.4 0 0.75', '0 0 1 0', alice_ip),  # yaw 180 deg
-        robot('bob', 'bob_', '0.4 0 0.75', '0 0 0 1', bob_ip),         # yaw 0 deg
+        robot('alice', alice_ip),
+        robot('bob', bob_ip),
 
         # Static workbench description (world + table), its own rsp
         Node(
@@ -91,7 +89,10 @@ def launch_setup(context, *args, **kwargs):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('model', default_value='fairino5_v6'),
+        DeclareLaunchArgument('cell_file',
+                              default_value=os.path.join(
+                                  get_package_share_directory(PACKAGE), 'config', 'dual_cell.yaml'),
+                              description='model, base pose and gripper of alice and bob'),
         DeclareLaunchArgument('use_mock_hardware', default_value='true'),
         DeclareLaunchArgument('launch_rviz', default_value='true'),
         DeclareLaunchArgument('alice_ip', default_value='',

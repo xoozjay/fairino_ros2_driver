@@ -312,4 +312,9 @@ flowchart TB
 ```
 
 每台机械臂由 `fr_control.launch.py` include 一次：话题、服务、action 靠命名空间隔离，TF 帧与关节名靠 `tf_prefix`
-隔离，各自一个 controller_manager 与插件实例，连各自的控制箱。ros2_control 不做碰撞检查，双臂之间的安全靠规划层。
+隔离，各自一个 controller_manager 与插件实例，连各自的控制箱。例外是关节状态：两臂都发到 `/joint_states`，供一个
+`move_group` 使用。型号、基座位姿与夹爪写在 `fr_robot_driver/config/dual_cell.yaml`，驱动与 MoveIt 都读它。
+
+ros2_control 不做碰撞检查，双臂之间的安全靠规划层：`fr_moveit_config` 的 `dual_move_group.launch.py` 用一份含台面与
+两臂的 URDF 规划。经 `move_group` 执行的轨迹会排队，两臂不同时动。`dual_cell.launch.py` 同时启动驱动与 MoveIt，保证两边
+用同一份单元文件。

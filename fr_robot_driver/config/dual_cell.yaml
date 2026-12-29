@@ -1,0 +1,16 @@
+# Dual-robot cell, read by dual_fr_cell.launch.py and fr_moveit_config's dual_move_group.launch.py.
+#
+# xyz (m) and rpy (rad) place base_link in the world frame. Workbench: 1.2 m x 1.8 m, top at 0.75 m;
+# the robots stand 0.4 m from its center and face each other.
+#
+# gripper: none or pgi140
+alice:
+  model: fairino5_v6
+  xyz: "-0.4 0 0.75"
+  rpy: "0 0 3.141592653589793"
+  gripper: pgi140
+bob:
+  model: fairino5_v6
+  xyz: "0.4 0 0.75"
+  rpy: "0 0 0"
+  gripper: pgi140

@@ -29,6 +29,9 @@ if(BUILD_TESTING)
     srdfdom::srdfdom
     urdf::urdf
   )
+
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_dual_cell test/test_dual_cell.py)
 endif()
 
 ament_package()

@@ -31,9 +31,10 @@ def launch_setup(context, *args, **kwargs):
     namespace = LaunchConfiguration('namespace').perform(context)
     use_mock_hardware = LaunchConfiguration('use_mock_hardware').perform(context)
     initial_positions_file = LaunchConfiguration('initial_positions_file').perform(context)
+    joint_states_topic = LaunchConfiguration('joint_states_topic').perform(context)
     use_world_tf = LaunchConfiguration('use_world_tf').perform(context).lower() in ('true', '1')
     world_origin_xyz = LaunchConfiguration('world_origin_xyz').perform(context)
-    world_origin_quat = LaunchConfiguration('world_origin_quat').perform(context)
+    world_origin_rpy = LaunchConfiguration('world_origin_rpy').perform(context)
     launch_rviz = LaunchConfiguration('launch_rviz').perform(context).lower() in ('true', '1')
     ip = LaunchConfiguration('ip').perform(context)
     cmd_t_ms = int(LaunchConfiguration('cmd_t_ms').perform(context))
@@ -110,6 +111,7 @@ def launch_setup(context, *args, **kwargs):
             'robot_description': ParameterValue(robot_description_content, value_type=str),
             'publish_frequency': 50.0,
         }],
+        remappings=[('joint_states', joint_states_topic)],
     )
 
     # controller_manager: one per robot (namespaced -> no cross-talk)
@@ -128,7 +130,8 @@ def launch_setup(context, *args, **kwargs):
     def controller(name, *options):
         return ['--controller', name, '--param-file', processed_file, *options]
 
-    spawner_args = controller('joint_state_broadcaster')
+    spawner_args = controller('joint_state_broadcaster',
+                              '--controller-ros-args', f'-r joint_states:={joint_states_topic}')
     # Real hardware: loaded but inactive, the operator activates it
     spawner_args += controller('joint_trajectory_controller', *([] if mock else ['--inactive']))
     # The gripper action: the mock's parallel_gripper_action_controller; on real hardware the plugin
@@ -151,13 +154,12 @@ def launch_setup(context, *args, **kwargs):
             executable='static_transform_publisher',
             namespace=namespace,
             arguments=[
-                '--x', world_origin_xyz.split(' ')[0],
-                '--y', world_origin_xyz.split(' ')[1],
-                '--z', world_origin_xyz.split(' ')[2],
-                '--qx', world_origin_quat.split(' ')[0],
-                '--qy', world_origin_quat.split(' ')[1],
-                '--qz', world_origin_quat.split(' ')[2],
-                '--qw', world_origin_quat.split(' ')[3],
+                '--x', world_origin_xyz.split()[0],
+                '--y', world_origin_xyz.split()[1],
+                '--z', world_origin_xyz.split()[2],
+                '--roll', world_origin_rpy.split()[0],
+                '--pitch', world_origin_rpy.split()[1],
+                '--yaw', world_origin_rpy.split()[2],
                 '--frame-id', 'world',
                 '--child-frame-id', tf_prefix + 'base_link',
             ],
@@ -185,9 +187,11 @@ def generate_launch_description():
         DeclareLaunchArgument('use_mock_hardware', default_value='true'),
         DeclareLaunchArgument('initial_positions_file',
                               default_value=os.path.join(pkg_share, 'config', 'initial_positions.yaml')),
+        DeclareLaunchArgument('joint_states_topic', default_value='joint_states',
+                              description='/joint_states lets several robots share one topic'),
         DeclareLaunchArgument('use_world_tf', default_value='false'),
         DeclareLaunchArgument('world_origin_xyz', default_value='0 0 0'),
-        DeclareLaunchArgument('world_origin_quat', default_value='0 0 0 1'),  # quaternion
+        DeclareLaunchArgument('world_origin_rpy', default_value='0 0 0'),
         DeclareLaunchArgument('launch_rviz', default_value='false'),
         DeclareLaunchArgument('ip', default_value='192.168.58.2',
                               description='controller address (real hardware only)'),

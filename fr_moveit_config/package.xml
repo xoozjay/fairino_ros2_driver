@@ -24,8 +24,11 @@
   <depend>fr_robot_driver</depend>
   <depend>gripper_dahuan_pgi140</depend>
 
+  <exec_depend>python3-yaml</exec_depend>
+
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="fr_dual_cell">
+
+  <!--
+    The whole dual-robot cell in one description, for MoveIt: workbench, both arms and their
+    grippers. The controller_managers use fr_controlled.urdf.xacro, one per arm.
+
+    Arguments:
+      cell_file : models, base poses and grippers (config/dual_cell.yaml)
+  -->
+  <xacro:arg name="cell_file" default="$(find fr_robot_driver)/config/dual_cell.yaml"/>
+  <xacro:property name="cell" value="${xacro.load_yaml('$(arg cell_file)')}"/>
+
+  <xacro:include filename="$(find fr_robot_driver)/urdf/table_cell.urdf.xacro"/>
+  <xacro:include filename="$(find fr_description)/urdf/fr_macro.xacro"/>
+  <xacro:include filename="$(find gripper_dahuan_pgi140)/urdf/gripper_dahuan_pgi140_macro.xacro"/>
+
+  <xacro:macro name="cell_arm" params="name">
+    <xacro:property name="arm" value="${cell[name]}"/>
+    <xacro:if value="${arm['gripper'] not in ['none', 'pgi140']}">
+      ${xacro.fatal("gripper of " + name + " must be none or pgi140, not '" + str(arm['gripper']) + "'")}
+    </xacro:if>
+    <xacro:property name="model_config" value="$(find fr_description)/config/${arm['model']}"/>
+    <xacro:fr_robot
+        parent="world"
+        origin_xyz="${arm['xyz']}"
+        origin_rpy="${arm['rpy']}"
+        tf_prefix="${name}_"
+        kinematics_parameters_file="${model_config}/default_kinematics.yaml"
+        joint_limits_parameters_file="${model_config}/joint_limits.yaml"
+        physical_parameters_file="${model_config}/physical_parameters.yaml"
+        visual_parameters_file="${model_config}/visual_parameters.yaml"/>
+    <xacro:if value="${arm['gripper'] == 'pgi140'}">
+      <xacro:gripper_dahuan_pgi140 tf_prefix="${name}_" parent="tool0"/>
+    </xacro:if>
+  </xacro:macro>
+
+  <xacro:cell_arm name="alice"/>
+  <xacro:cell_arm name="bob"/>
+
+</robot>

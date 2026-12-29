@@ -38,7 +38,8 @@ ros2 launch fr_robot_driver dual_fr_cell.launch.py
 | `tf_prefix`、`namespace` | 空 | 多机隔离 |
 | `use_mock_hardware` | `true` | |
 | `initial_positions_file` | `config/initial_positions.yaml` | mock 的初始位形（场景属性） |
-| `use_world_tf`、`world_origin_xyz`、`world_origin_quat` | | 挂到 `world` 下的位姿 |
+| `use_world_tf`、`world_origin_xyz`、`world_origin_rpy` | | 挂到 `world` 下的位姿（m、rad） |
+| `joint_states_topic` | `joint_states` | 多机共用一个话题时给 `/joint_states` |
 | `launch_rviz` | `false` | |
 | `ip` | `192.168.58.2` | 控制箱地址（仅真机） |
 | `cmd_t_ms` | `8` | `ServoJ` 的 cmdT（整毫秒）；controller_manager 以 1000 / `cmd_t_ms` Hz 运行 |
@@ -162,7 +163,7 @@ ros2 service call /<ns>/<tf_prefix>fr_robot_hw/gripper/activate std_srvs/srv/Tri
 mock 与真机分支用同一组检查：
 
 - `ros2 control list_controllers` 全部 `active`（真机：激活硬件与 JTC 之后）
-- `ros2 topic echo /<ns>/joint_states --once` 为初始位形（真机：为实际位形）
+- `ros2 topic echo /<ns>/joint_states --once`（双机工作台：`/joint_states`）为初始位形（真机：为实际位形）
 - 发一条 FollowJointTrajectory，读回的关节位置为轨迹终点
 
 真机分支另查：`fr_status/fault_class` 为 0；`ros2 topic echo /<ns>/<tf_prefix>fr_robot_hw/status --once` 为 OK、`link: up`；
@@ -177,7 +178,10 @@ mock 与真机分支用同一组检查：
 
 ## 双机工作台 demo
 
-两台 FR5 对称安装（x=±0.4m，相向），演示多机隔离与初始化配置的重要性：
+alice 与 bob 的型号、基座位姿、夹爪写在 `config/dual_cell.yaml`；换单元时复制一份，用 `cell_file:=<路径>` 指定。
+要用 MoveIt 规划时，启动 `fr_moveit_config` 的 `dual_cell.launch.py`：它把同一份文件交给驱动与 MoveIt（见该包 README）。
+
+默认单元是两台 FR5 对称安装（x=±0.4m，相向），各带 PGI-140，演示多机隔离与初始化配置的重要性：
 
 - **零位**：两臂水平伸直越过中线，穿过对方肩柱
 - **经典 ready 位** `[0,-90°,+90°]`：小臂上折后沿中线相向，尖端几乎相碰——
@@ -187,7 +191,7 @@ mock 与真机分支用同一组检查：
 
 教训：**初始位形是场景的属性，不是机器人的属性**——`initial_positions_file`
 由单元级 launch 按场景传入。同时注意 ros2_control 本身不做碰撞检查
-（mock 会毫无阻拦地执行互穿轨迹），多机安全需要规划层（MoveIt）保证。
+（mock 会毫无阻拦地执行互穿轨迹），多机安全需要规划层（MoveIt，`fr_moveit_config` 的 `dual_cell.launch.py`）保证。
 
 ## RViz 配置在哪里
 
@@ -222,7 +226,8 @@ rviz2 -d $(ros2 pkg prefix fr_robot_driver)/share/fr_robot_driver/rviz/dual_cell
 
 | 维度 | 隔离手段 |
 |---|---|
-| topic/action | 节点 namespace（`/alice/joint_states`、`/bob/...`） |
+| topic/action | 节点 namespace（`/alice/joint_trajectory_controller/...`、`/bob/...`） |
+| 关节状态 | 双机工作台两臂共用 `/joint_states`（MoveIt 只订阅一个话题），靠关节名前缀区分 |
 | TF frame | `tf_prefix`（`alice_base_link`、`bob_tool0`），由 URDF 层保证 |
 | controller_manager | 每机一个，namespaced |
 | 控制器参数 | `config/controllers.yaml` 的 `__PREFIX__`/`__NS__` 令牌由 launch 按机替换 |
@@ -233,6 +238,8 @@ rviz2 -d $(ros2 pkg prefix fr_robot_driver)/share/fr_robot_driver/rviz/dual_cell
 urdf/fr_controlled.urdf.xacro       顶层：fr_description 宏 + 可选夹爪宏 + fr_ros2_control 宏
 urdf/fr_ros2_control.xacro          <ros2_control> 生成宏（mock 与真机同名 fr_status、speed_scaling gpio）
 urdf/table_cell.urdf.xacro          工作台静态场景（world + 台面）
+urdf/dual_cell.urdf.xacro           整个双机单元（台面 + 两臂 + 夹爪），供 MoveIt 使用
+config/dual_cell.yaml               双机单元的型号、基座位姿、夹爪
 fr_robot_driver.xml                 硬件插件 FrRobotHardwareInterface 的 pluginlib 描述
 include/ src/
   fr_robot_hardware_interface       插件：生命周期、read()/write()、ROS 接口（~/status、夹爪服务与 action）

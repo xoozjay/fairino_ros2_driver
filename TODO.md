@@ -24,13 +24,16 @@
 
 ### 规划层（fr_moveit_config）
 
-计划：[docs/plans/20261013-moveit-config.md](docs/plans/20261013-moveit-config.md)（单臂 + 整圆验收；双臂另立）
+计划：[docs/plans/20261013-moveit-config.md](docs/plans/20261013-moveit-config.md)（单臂 + 整圆验收）、
+[docs/plans/20261228-dual-arm-moveit.md](docs/plans/20261228-dual-arm-moveit.md)（双臂）
 
 - [ ] `tf_prefix` 非空时 MoveIt 配置不可用：`move_group.launch.py` 改控制器关节名时读顶层 `joint_trajectory_controller`，
       它实际在 `moveit_simple_controller_manager` 下，前缀未加上（MoveIt 找不到控制这些关节的控制器）；`joint_limits.yaml`
       的键与夹爪关节同样无前缀（Pilz 缺加速度限位）。README 所称"任意 tf_prefix"不成立 —— done when: 修复并加带
       `tf_prefix` 的配置测试
-- [ ] 多机规划场景（双臂互碰检查）——ros2_control 不查碰撞，工作台 demo 的互穿轨迹要靠它拒绝
+- [ ] 双臂同时运动：经 `move_group` 执行会排队；把轨迹直接发给各臂的控制器、两臂之间放虚拟隔板在 mock 上可行（优先级低）
+      —— done when: 两臂各自执行轨迹且互不越界
+- [ ] 双机烧杯倾倒 demo：一臂倾倒，接液的一臂静止 —— done when: 真机装水倾倒成功
 
 ### 单元组合层
 
