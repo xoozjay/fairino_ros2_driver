@@ -186,8 +186,8 @@ TEST_F(DriverGripperAndStatusTest, StatusTopicKeysAndGripperActivateService)
       keys.push_back(kv.key);
     }
     const std::vector<std::string> expected_keys{
-      "fault_class", "main_code", "sub_code", "enabled", "estop", "safety_stop0", "safety_stop1",
-      "hardware_state", "link", "servo_stream", "arm_commands",
+      "fault_class", "main_code", "sub_code", "enabled", "estop", "linked_estop",
+      "safety_stop0", "safety_stop1", "hardware_state", "link", "servo_stream", "arm_commands",
       "gripper_active", "gripper_fault", "gripper_motion_done", "gripper_position_source",
       "gripper_busy", "gripper_command_failures",
       "servo_queue_len", "gripper_position", "last_frame_age_ms", "since", "previous",
@@ -670,6 +670,7 @@ struct LinkedRig : GripperRig
     fr_robot_driver::test_support::UrdfOptions opt;
     opt.ns = name;
     opt.emergency_peers = "/" + peer + "/fr_robot_hw/emergency_stop";
+    opt.servoj_timeout_ms = 2000;
     setup(opt);
     ctrl->modifyState([](auto & f) {
       f.gripper_active = 1;
@@ -710,12 +711,14 @@ struct LinkedRig : GripperRig
     return hw->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE;
   }
 
-  bool waitInactive()
+  bool waitInactive(std::chrono::milliseconds timeout = 1000ms)
   {
-    return waitUntil([this]() {
-               return hw->get_lifecycle_id() ==
-                      lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE;
-             }, 1000ms);
+    return waitFor(lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE, timeout);
+  }
+
+  bool waitFor(uint8_t lifecycle_id, std::chrono::milliseconds timeout = 1000ms)
+  {
+    return waitUntil([&]() {return hw->get_lifecycle_id() == lifecycle_id;}, timeout);
   }
 
   bool acceptsGripperGoal()
@@ -754,7 +757,7 @@ TEST_F(LinkedEmergencyStopTest, EmergencyStopOfOneMachineStopsAllCommandsOfTheOt
   right->ctrl->modifyState([](auto & f) {f.EmergencyStop = 1;});
   ASSERT_TRUE(left.waitInactive());
   EXPECT_TRUE(waitUntil([this]() {return left.ctrl->stopCount() >= 1;}));
-  EXPECT_DOUBLE_EQ(left.getState("fr_status/fault_class"), 2.0);
+  EXPECT_DOUBLE_EQ(left.getState("fr_status/fault_class"), 0.0);   // nothing wrong with this machine
   std::this_thread::sleep_for(100ms);
   const auto servo_calls = left.ctrl->callCount("ServoJ");
 
@@ -777,6 +780,34 @@ TEST_F(LinkedEmergencyStopTest, EmergencyStopOfOneMachineStopsAllCommandsOfTheOt
   EXPECT_EQ(left.hw->get_lifecycle_id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
   EXPECT_TRUE(left.activate());
   EXPECT_TRUE(right->activate());
+}
+
+TEST_F(LinkedEmergencyStopTest, StopDoesNotWaitForTheServoJInFlight)
+{
+  // The fake controller counts a call on arrival and records it in servoJCalls() after the delay.
+  left.ctrl->setMethodDelay("ServoJ", 1000ms);
+  left.move_arm = true;
+  ASSERT_TRUE(waitUntil([this]() {return left.ctrl->callCount("ServoJ") == 1;}));
+  right->ctrl->modifyState([](auto & f) {f.EmergencyStop = 1;});
+  EXPECT_TRUE(waitUntil([this]() {return left.ctrl->stopCount() >= 1;}));
+  EXPECT_TRUE(left.ctrl->servoJCalls().empty()) << "STOP waited for the ServoJ in flight";
+}
+
+TEST_F(LinkedEmergencyStopTest, EmergencyDuringActivationRejectsIt)
+{
+  left.run = false;
+  left.control_loop.join();
+  ASSERT_EQ(left.hw->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  const auto resets = left.ctrl->callCount("ResetAllError");
+  const auto starts = left.ctrl->callCount("ServoMoveStart");
+  left.ctrl->setMethodDelay("ResetAllError", 400ms);
+  std::thread estop([&]() {
+      EXPECT_TRUE(waitUntil([&]() {return left.ctrl->callCount("ResetAllError") > resets;}));
+      right->ctrl->modifyState([](auto & f) {f.EmergencyStop = 1;});
+    });
+  EXPECT_FALSE(left.activate());
+  estop.join();
+  EXPECT_EQ(left.ctrl->callCount("ServoMoveStart"), starts);
 }
 
 TEST_F(LinkedEmergencyStopTest, OrdinaryFaultStaysLocal)
@@ -802,9 +833,26 @@ TEST_F(LinkedEmergencyStopTest, PowerCutIsAnEmergencyUntilThatMachineIsConfigure
   EXPECT_TRUE(waitUntil([this]() {return left.activate();}, 1000ms, 50ms));
 }
 
+// The shared external emergency stop: each machine has its own lost link and the other one's emergency
+TEST_F(LinkedEmergencyStopTest, PowerCutOfBothMachines)
+{
+  constexpr auto kUnconfigured = lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED;
+  constexpr auto kInactive = lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE;
+  left.ctrl->disconnectStateClients();
+  right->ctrl->disconnectStateClients();
+  ASSERT_TRUE(left.waitFor(kUnconfigured));
+  ASSERT_TRUE(right->waitFor(kUnconfigured));
+
+  ASSERT_TRUE(waitUntil([&]() {return left.hw->configure().id() == kInactive;}));
+  EXPECT_FALSE(left.activate());   // the other machine is still in its emergency
+  ASSERT_TRUE(waitUntil([&]() {return right->hw->configure().id() == kInactive;}));
+  EXPECT_TRUE(waitUntil([this]() {return left.activate();}, 1000ms, 50ms));
+  EXPECT_TRUE(right->activate());
+}
+
 TEST_F(LinkedEmergencyStopTest, LosingTheOtherDriverIsAnEmergency)
 {
   right.reset();
-  EXPECT_TRUE(left.waitInactive());
+  EXPECT_TRUE(left.waitInactive(500ms));   // 200 ms without a message, plus scheduling
   EXPECT_FALSE(left.activate());
 }

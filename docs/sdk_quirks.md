@@ -258,6 +258,7 @@ curl -s -H 'Content-Type: text/xml' http://192.168.58.2:20003/RPC2 --data \
 | F4 📋 | **急停直接切断控制箱电源**（风扇、指示灯熄灭）：拍下期间控制器从网络上消失（ARP 无应答），状态帧里**看不到** `EmergencyStop=1`；松开后控制箱自行上电启动，报 `main_code=1`、`sub_code=149`、SI0/SI1 置位、未使能；此时 `ResetAllError` 返回 -1、状态不变（文档错误码 31：急停按钮松开，请断电重启控制箱）。断电重启后无故障并自动使能 | 驱动先报断链（等级 3），重连后 `~/status` 报机器人故障（等级 1）；恢复只靠操作者断电重启，不依赖 `ResetAllError` 在此时的行为 |
 | F5 📋 | **`ResetAllError` 不会掉使能**（3.8.4 维护者确认） | 复位后无需 `RobotEnable`，但仍以状态帧 `rbtEnableState` 为准 |
 | F6 📋 | `RobotEnable(0/1)` 会触发机械臂内部继电器（响声明显）。真机：下使能 → 状态帧 `rbtEnableState=0`、无故障码；`RobotEnable(1)` 后即恢复，无需 `ResetAllError` | 驱动不使能、不下使能；下使能时驱动判机器人故障（等级 1）并停发，上使能后由操作者重新激活 |
+| F7 🔍 | **停机类型可在 Web 界面“初始设置 → 安全”设置**（官方手册 3.8.4 `CobotsManual/safety.rst`）：急停停机 0 直接断电，1a 减速后切断本体电源，1b 减速后只去使能、不切断本体电源；保护性停机 0、1 断电，2 只停住。F4 是现场那台的表现。❓ 急停停机 1b 时状态帧是否报 `EmergencyStop=1` | 上真机前核对每台的设置；联动急停靠 `EmergencyStop=1` 或断链触发 |
 
 ## 七、构建
 

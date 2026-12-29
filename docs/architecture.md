@@ -228,7 +228,7 @@ flowchart TD
     R0([read]) --> R1{"快照为链路断开，<br/>或断开计数变了?"}
     R1 -->|是| RC["fault_class = 3<br/>return ERROR → on_error → Unconfigured"]
     R1 -->|否| R2["按故障字段分级，发布关节、fault_class、<br/>speed_scaling（夹爪忙时 0）、夹爪开度"]
-    R2 --> R3{"有故障或联动急停?"}
+    R2 --> R3{"有故障?"}
     R3 -->|是| R4["唤醒普通指令线程停发"] --> ROK([return OK])
     R3 -->|否| ROK
 
@@ -256,7 +256,7 @@ flowchart TD
 |---|---|---|
 | `on_init` | 主线程 | 读 `<hardware>` 参数、核对 URDF 接口、建 KDL 链；创建并启动三个网络线程（20004 从此一直连着）；建插件节点 |
 | `on_configure` | 执行器 | 普通指令线程：连 20003 → `GetSoftwareVersion`（白名单、型号）→ 读推送周期，设链路断开超时 max(3 × 周期, 100 ms) → 等新鲜帧 → 法兰核对 → 读负载与 TCP 记日志 → 连 8080 |
-| `on_activate` | 执行器 | 无新鲜帧、急停、联动急停、普通指令线程 3 s 内未回到无会话 → 拒绝；`ResetAllError`，等故障清除（最多 1 s）；法兰核对；命令接口与“上一条点位”设为实际位置；`ServoMoveStart` → Paused。第 2 步之后失败则请求停用 |
+| `on_activate` | 执行器 | 无新鲜帧、急停、联动急停、普通指令线程 3 s 内未回到无会话 → 拒绝；`ResetAllError`，等故障清除（最多 1 s）；法兰核对；再查一次联动急停；命令接口与“上一条点位”设为实际位置；8080 断开则重连，连不上就失败；`ServoMoveStart` → Paused。第 2 步之后失败则请求停用 |
 | `on_deactivate` | 实时或执行器 | 置停用标志 → Stopping |
 | `on_error` | 实时 | 置标志；返回 SUCCESS → Unconfigured |
 | `on_cleanup`、`on_shutdown` | 执行器 | 置 cleanup 标志，普通指令线程回到 Idle 时关闭 20003、8080 → Offline |
@@ -328,6 +328,6 @@ ros2_control 不做碰撞检查，双臂之间的安全靠规划层：`fr_moveit
 两臂的 URDF 规划。经 `move_group` 执行的轨迹会排队，两臂不同时动。`dual_cell.launch.py` 同时启动驱动与 MoveIt，保证两边
 用同一份单元文件。
 
-急停联动在驱动之间直接进行：两个插件节点互相订阅 `~/emergency_stop`，把对方的急停并入自己的故障分级，之后走本机急停的同一条
-路径（[fault_handling.md](fault_handling.md) 第二节）。没有居中的监视节点。ros2_control 自带的硬件组联动只在同一个
+急停联动在驱动之间直接进行：两个插件节点互相订阅 `~/emergency_stop`。对方的急停不并入本机的故障分级，由 `write()` 与各个受理指令的
+入口单独判断（[fault_handling.md](fault_handling.md) 第二节）。没有居中的监视节点。ros2_control 自带的硬件组联动只在同一个
 controller_manager 内有效，这里每台机械臂各有一个，所以用不上。

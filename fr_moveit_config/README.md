@@ -57,7 +57,7 @@ ros2 launch fr_moveit_config dual_cell.launch.py use_mock_hardware:=false alice_
 - Models, base poses and grippers come from the cell file (default `fr_robot_driver/config/dual_cell.yaml`).
 - `dual_cell.launch.py` hands the same cell file to `fr_robot_driver`'s `dual_fr_cell.launch.py` and to `dual_move_group.launch.py`. If you start those two separately, give both the same `cell_file`: nothing checks it, and with different files MoveIt plans around an arm that stands somewhere else.
 - A plan treats the other arm as standing still where it is. Keep it still until the motion has ended; `move_group` executes one trajectory at a time.
-- Real hardware: an emergency stop of one arm, or losing it, puts the other one into emergency stop too (`linked_estop:=false` turns this off, and is needed to run one arm alone). It does not replace an external emergency stop wired to both control boxes. See `fr_robot_driver/README.md` for both.
+- Real hardware: an emergency stop of one arm, or losing it, stops the other one too (`linked_estop:=false` turns this off). It does not replace an external emergency stop wired to both control boxes. See `fr_robot_driver/README.md` for both.
 
 ## Reproducing Collision Matrices
 

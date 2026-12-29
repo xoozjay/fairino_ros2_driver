@@ -123,7 +123,7 @@ void InstantWorker::run()
     auto stop_res = fr_client_library::InstantStatus::Disconnected;
     switch (op) {
       case Op::Connect:
-        conn_ok = channel_.connect(timeout_);
+        conn_ok = channel_.connected() || channel_.connect(timeout_);
         break;
       case Op::Disconnect:
         channel_.close();

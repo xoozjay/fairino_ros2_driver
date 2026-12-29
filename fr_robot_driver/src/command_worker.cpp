@@ -943,6 +943,11 @@ void CommandWorker::run()
               break;
             }
             case ReqType::ServoMoveStart: {
+              // A STOP without a reply closes TCP 8080. No motion without a way to stop it.
+              if (!instant_worker_.connect()) {
+                completeRequest(req, {false, 0, "failed to connect TCP 8080"});
+                break;
+              }
               const auto st = api_.servoMoveStart(rpc_timeout);
               if (st.ok()) {
                 clearControllerError("ServoMoveStart");

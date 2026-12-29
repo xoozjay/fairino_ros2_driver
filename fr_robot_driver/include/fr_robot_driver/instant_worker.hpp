@@ -32,6 +32,7 @@ public:
   void requestStop();
   void join();
 
+  // Connects unless already connected.
   bool connect();
   void disconnect();
 

@@ -25,7 +25,7 @@ ros2_control 没有急停、保护停止或机器人模式的概念，也不负�
 
 ## 二、故障分级
 
-`<tf_prefix>fr_status/fault_class` 与 `~/status` 的 `fault_class`：
+`<tf_prefix>fr_status/fault_class` 与 `~/status` 的 `fault_class`，只反映本机，不含联动急停：
 
 | 等级 | 含义 | 检测 | 驱动做什么 |
 |---|---|---|---|
@@ -33,7 +33,6 @@ ros2_control 没有急停、保护停止或机器人模式的概念，也不负�
 | 1 | 机器人故障 | 状态帧：`main_code ≠ 0`、`collisionState ≠ 0`、`safety_stop0_state`/`safety_stop1_state ≠ 0`、`rbtEnableState ≠ 1`、`robot_state == 4`（拖动示教） | 停发；`write()` 返回 `DEACTIVATE` → Inactive；JTC 被停用 |
 | 1 | 保护停止 | 驱动自己：夹爪运动期间机械臂命令变化；点位队列满（普通指令线程跟不上） | 同上；控制箱没见到那条命令 |
 | 2 | 急停 | 状态帧 `EmergencyStop ≠ 0` | 同机器人故障；激活拒绝 |
-| 2 | 联动急停 | 同单元的另一台机器处于急停、断链，或它的驱动失联（见下） | 发 `STOP`；`write()` 返回 `DEACTIVATE` → Inactive；激活拒绝 |
 | 3 | 通信故障 | 超过 max(3 × 推送周期, 100 ms) 没有状态帧（链路断开） | `read()` 返回 `ERROR` → Unconfigured；关闭 20003、8080；20004 每 2 s 只读重连 |
 
 优先级 3 > 2 > 1：链路不可信时，状态帧里的一切都不可信。
@@ -47,13 +46,21 @@ ros2_control 没有急停、保护停止或机器人模式的概念，也不负�
 
 **本硬件上的急停**：急停切断控制箱电源，网络上消失，状态帧里看不到 `EmergencyStop=1`。驱动先看到通信故障
 （3，硬件 → Unconfigured）；松开后控制箱自行上电并报 `main_code=1 sub_code=149`、未使能，`~/status` 显示为 1。
-`ResetAllError` 此时无效，只能断电重启控制箱。本机自身的等级 2 只在状态帧真的报急停时出现。
+`ResetAllError` 此时无效，只能断电重启控制箱。等级 2 只在状态帧真的报急停时出现。
 
-**急停是整台机器的状态**：手臂与夹爪共用一个许可，即硬件处于 Active。急停收走这个许可，此后点位、夹爪目标、夹爪激活、
-JTC 激活、硬件激活都被拒绝，直到操作者重新激活。JTC 激活由 ros2_control 拒绝（硬件不是
-Active），其余由插件判断。
+**急停是整台机器的状态**：急停或联动急停期间，点位、夹爪目标、夹爪激活、JTC 激活、硬件激活都被拒绝。结束后硬件仍是 Inactive，
+点位、夹爪目标与 JTC 激活要等操作者重新激活硬件；夹爪激活（`~/gripper/activate`，也由操作者发起）不要求硬件 Active。JTC 激活由
+ros2_control 拒绝（硬件不是 Active），其余由插件判断。
 
-**联动急停**（`emergency_peers`，默认无；双机单元由 `linked_estop` 打开）：
+**联动急停**（`emergency_peers`，默认无；双机单元由 `linked_estop` 打开）：同单元的另一台机器处于急停、断链，或它的驱动失联。它与
+本机的故障是两回事：
+
+| | 本机急停、故障 | 联动急停 |
+|---|---|---|
+| 本机控制箱 | 自己已停下 | 正常，会继续走完已收到的点 |
+| 驱动怎么停 | 停发 | 停发并发 `STOP`；硬件 → Inactive，之后控制箱不再收到点位 |
+| 上报 | `fault_class` | `~/status` 的 `linked_estop` 写明是哪台；`fault_class` 不变，两者同时出现时都报 |
+| 恢复 | 恢复本机（第四节） | 恢复那一台，再激活本机 |
 
 - 每个驱动每 20 ms 在 `~/emergency_stop`（`std_msgs/Bool`）上报自己是否处于急停。断链也算：本硬件的急停就是控制箱断电，
   两者分不开；断链引起的急停持续到操作者重新 configure 那台机器
@@ -104,7 +111,12 @@ stateDiagram-v2
 **急停**：断电重启控制箱 → configure（`set_hardware_component_state <tf_prefix>fr_robot inactive`）→ 激活 `joint_state_broadcaster`
 （`ros2 control set_controller_state joint_state_broadcaster active`，链路断开时被停用了）→ 激活硬件 → 激活 JTC。
 
-**联动急停**：先按上文恢复急停的那台（`~/status` 写明是哪台），再在本机激活硬件 → 激活 JTC。
+**联动急停**：先恢复引起它的那台（`~/status` 的 `linked_estop` 写明是哪台），再在本机激活硬件 → 激活 JTC。
+
+**两台同时急停**（共用的外部急停）：两台都断电重启 → 两台都 configure、激活 `joint_state_broadcaster` → 逐台激活硬件 → 激活 JTC。
+有一台还没 configure，另一台就激活不了。
+
+**驱动进程退出**：另一台随之联动急停；重启整个 launch，再逐台激活。
 
 **通信故障**：确认控制箱在线（`~/status` 的 `link: up`）→ configure → 激活 `joint_state_broadcaster` → 激活硬件 → 激活 JTC。驱动在 Unconfigured 期间只读重连
 20004，不连 20003、8080，不发任何指令。
@@ -124,5 +136,5 @@ stateDiagram-v2
   仿真器所见）；链路断开时 broadcaster 被一起停用，`/joint_states` 与 `fault_class` 都停发（2026-12-03 真机所见）。以 `~/status` 为准
 - **`~/status` 话题**：插件节点 `<ns>/<tf_prefix>fr_robot_hw` 发布，硬件任何生命周期状态下都在；由节点上的定时器（非实时线程，
   100 ms 检查，状态变化时立即发，否则 1 Hz）发布，`read()`/`write()` 不发布。链路断开时报
-  `link down (possible controller power off)`，不断言是网络故障。字段见 `fr_robot_driver/README.md`“接口”一节
+  `link down (possible controller power off)`，不断言是网络故障。联动急停只在这里上报。字段见 `fr_robot_driver/README.md`“接口”一节
 - **mock 对等**：mock 分支声明同名接口；`mock_gpio_commands:=true` 给它们加回环命令接口，用来演练上层的故障处理

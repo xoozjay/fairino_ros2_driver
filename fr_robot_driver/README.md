@@ -66,7 +66,7 @@ ros2 control set_hardware_component_state <tf_prefix>fr_robot active
 ros2 control set_controller_state joint_trajectory_controller active
 ```
 
-激活拒绝的情形：无新鲜状态帧、状态帧报急停、联动的机器处于急停或失联、复位后故障仍在（含未使能）、法兰核对失败、上一次停用的收尾
+激活拒绝的情形：无新鲜状态帧、状态帧报急停、联动的机器处于急停或失联、复位后故障仍在（含未使能）、法兰核对失败、8080 连不上、上一次停用的收尾
 或夹爪运动 3 s 内没有结束（等待期间 `read()` 被跳过，`/joint_states` 不更新）。拒绝只是一条错误日志，进程与服务仍在线。
 
 **停下**：停用 JTC。它把命令留在最后一个点，机械臂停在那里，不回跳：
@@ -91,17 +91,17 @@ ros2_control 接口（mock 与真机同名）：
 | 接口 | 真机 | mock |
 |---|---|---|
 | 6 个关节 `<p><joint>`：命令 `position`；状态 `position`、`velocity`、`effort`（关节当前扭矩，N·m） | 插件 | 回环；`effort` 恒 0 |
-| `<p>fr_status/fault_class`（状态） | 0 正常 / 1 机器人故障或保护停止 / 2 急停 / 3 通信故障 | 恒 0；`mock_gpio_commands` 时可写 |
+| `<p>fr_status/fault_class`（状态） | 0 正常 / 1 机器人故障或保护停止 / 2 急停 / 3 通信故障；只反映本机，不含联动急停 | 恒 0；`mock_gpio_commands` 时可写 |
 | `<p>speed_scaling/speed_scaling_factor`（状态） | 1.0；夹爪忙时 0.0（JTC 轨迹时间停住） | 恒 1.0；同上 |
 | `<p>left_finger_joint`（`gripper:=pgi140`）：状态 `position`（m，单侧行程 0–0.04）、`velocity`（恒 0） | 插件 | 另有命令 `position`、`max_effort` |
 
 插件节点 `<ns>/<p>fr_robot_hw`，硬件处于任何生命周期状态都在：
 
 - `~/status`（`diagnostic_msgs/msg/DiagnosticStatus`，QoS `transient_local` 深度 1）：状态变化时立即发，否则 1 Hz
-  - `level`：OK；WARN（未连接，或控制箱可达但硬件 Unconfigured）；ERROR（任一故障）
+  - `level`：OK；WARN（未连接，或控制箱可达但硬件 Unconfigured）；ERROR（任一故障，或联动急停）
   - `message`：如 `ok`、`robot fault: main_code=1 sub_code=149, ...`、`link down (possible controller power off)`、
-    `controller reachable, hardware unconfigured`
-  - `values`：`fault_class`、`main_code`、`sub_code`、`enabled`、`estop`、`safety_stop0`、`safety_stop1`、`hardware_state`、
+    `controller reachable, hardware unconfigured`；联动急停写在本机状态之后：`linked emergency stop: <对方话题>`
+  - `values`：`fault_class`、`main_code`、`sub_code`、`enabled`、`estop`、`linked_estop`（引起联动急停的对方话题，没有则 `none`）、`safety_stop0`、`safety_stop1`、`hardware_state`、
     `link`、`servo_stream`（off / streaming / paused）、`arm_commands`；有夹爪时 `gripper_active`、`gripper_fault`、
     `gripper_motion_done`、`gripper_position_source`、`gripper_busy`、`gripper_command_failures`；然后 `servo_queue_len`、
     有夹爪时 `gripper_position`（%）、`last_frame_age_ms`、`since`、`previous`。没有新鲜状态帧时，来自状态帧的值为 `unknown`
@@ -158,6 +158,7 @@ ros2 service call /<ns>/<tf_prefix>fr_robot_hw/gripper/activate std_srvs/srv/Tri
 | 机器人故障（故障码、碰撞、安全停止、掉使能、拖动示教） | 停发，硬件 → Inactive，controller_manager 停用 JTC | 排除原因 → 激活硬件（激活时复位）→ 激活 JTC |
 | 保护停止（夹爪运动期间机械臂命令变化；点位队列满） | 同上；控制箱没见到那条命令 | 激活硬件 → 激活 JTC |
 | 急停（本硬件：控制箱断电） | 先是链路中断（硬件 → Unconfigured）；控制箱自行上电后报 `main_code=1 sub_code=149`，不断电重启则激活失败 | 断电重启控制箱 → configure → 激活 `joint_state_broadcaster` → 激活硬件 → 激活 JTC |
+| 联动急停（`~/status` 的 `linked_estop` 不是 `none`） | 发 `STOP`，硬件 → Inactive，controller_manager 停用 JTC；`fault_class` 不变 | 先恢复引起它的那台 → 激活硬件 → 激活 JTC |
 | 链路中断（状态帧超时） | 硬件 → Unconfigured，关闭 20003、8080；controller_manager 停用 `joint_state_broadcaster` 与 JTC；20004 每 2 s 只读重连 | 控制箱在线后 configure → 激活 `joint_state_broadcaster` → 激活硬件 → 激活 JTC |
 
 链路中断的判定：超过 max(3 × 推送周期, 100 ms) 没有状态帧；推送周期 configure 时读取，驱动不修改。
@@ -209,11 +210,12 @@ alice 与 bob 的型号、基座位姿、夹爪写在 `config/dual_cell.yaml`；
 
 ### 真机：联动急停（`linked_estop`，默认开）
 
-一台急停、断链或驱动退出，另一台也进入急停：立即停下，硬件退到 Inactive，手臂与夹爪的指令全部拒绝。普通故障（碰撞、保护停止、
-拖动示教等）不联动。恢复：先恢复急停的那台，再由操作者激活另一台。规则见
-[docs/fault_handling.md](../docs/fault_handling.md) 第二节。
+一台急停、断链或驱动退出，另一台进入联动急停：停下，硬件退到 Inactive，手臂与夹爪的指令全部拒绝。普通故障（碰撞、安全停止、
+掉使能、保护停止、拖动示教等）不联动。规则与恢复步骤（含两台同时急停）见
+[docs/fault_handling.md](../docs/fault_handling.md) 第二、四节。
 
-- 只启动一台，或两台各干各的，用 `linked_estop:=false`；否则另一台不在线时，这一台无法激活
+- 两台各干各的，用 `linked_estop:=false`；此时一台掉线，MoveIt 仍按它最后上报的位置规划另一台，没有提示
+- 只用一台时，用 `fr_control.launch.py` 启动，它默认不联动
 - mock 不加载驱动插件，没有联动
 
 ### 真机：两台共用一个外部急停
@@ -224,8 +226,12 @@ alice 与 bob 的型号、基座位姿、夹爪写在 `config/dual_cell.yaml`；
 - 按钮要有 4 组常闭触点，每台控制箱用 2 组：拆掉该控制箱安全端子上 `EI0+`–`EI0-`、`EI1+`–`EI1-` 的出厂跳线，各串入一组触点
   （官方手册“安全 I/O”，图 3.5-10、3.5-11）。触点不够时用安全继电器扩展
 - 两台控制箱的回路各自独立，不要串成一个回路，也不要共用触点；同一台的 `EI0` 与 `EI1` 也要分开
-- 急停用 `EI`，不用 `SI`：`SI` 是给安全门等防护装置用的安全停止，不切断机器人电源
-- 接好后分别确认：按下按钮，两台都断电停止。恢复时两台都要断电重启（见“故障与恢复”）
+- 急停用 `EI`，不用 `SI`：`SI` 是给安全门等防护装置用的安全停止
+- 核对两台的急停停机类型：设为 1b 时不切断本体电源（`docs/sdk_quirks.md` F7）
+- 接好后确认：按下按钮，两台都停止。恢复步骤见 [docs/fault_handling.md](../docs/fault_handling.md) 第四节“两台同时急停”
+
+**安全门也要同时接到两台控制箱**：安全停止不联动，门开关只接一台时，开门后另一台会继续动。接法与急停相同，换成 `SI0+`–`SI0-`、
+`SI1+`–`SI1-`（同一章，图 3.5-12）：每台各用 2 组常闭触点，两台的回路各自独立。接好后确认：开门，两台都停止。
 
 ## RViz 配置在哪里
 

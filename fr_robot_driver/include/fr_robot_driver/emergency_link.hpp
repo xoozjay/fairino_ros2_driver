@@ -27,7 +27,7 @@ public:
 
   // Whether a peer is in an emergency. Wait-free. False without peers.
   bool active() const;
-  // The peers that active() is about, for messages.
+  // The topics of the peers that active() is about; empty = none.
   std::string describe() const;
 
 private:

@@ -444,10 +444,16 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_activate(
     RCLCPP_ERROR(get_logger(), "on_activate rejected: emergency stop active");
     return CallbackReturn::FAILURE;
   }
-  if (emergency_link_->active()) {
-    RCLCPP_ERROR(
-      get_logger(), "on_activate rejected: emergency stop of %s",
-      emergency_link_->describe().c_str());
+  const auto linked_estop = [this]() {
+      if (!emergency_link_->active()) {
+        return false;
+      }
+      RCLCPP_ERROR(
+        get_logger(), "on_activate rejected: linked emergency stop of %s",
+        emergency_link_->describe().c_str());
+      return true;
+    };
+  if (linked_estop()) {
     return CallbackReturn::FAILURE;
   }
   if (!cmd_worker_->waitForNoSession(std::chrono::milliseconds(3000))) {
@@ -497,6 +503,12 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_activate(
     }
   }
 
+  // The steps above can take seconds.
+  if (linked_estop()) {
+    cmd_worker_->requestDeactivate();
+    return CallbackReturn::FAILURE;
+  }
+
   // 4. Seed joint command interfaces, last_cmd_deg_, and clear protective stop.
   for (std::size_t i = 0; i < 6; ++i) {
     last_cmd_deg_[i] = snap.raw.q_deg[i];
@@ -511,7 +523,8 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_activate(
   rt_zero_scaled_gen_ = 0;
 
   // 5. ServoMoveStart.
-  const auto start_res = cmd_worker_->servoMoveStart(req_timeout);
+  const auto start_res = cmd_worker_->servoMoveStart(
+    req_timeout + std::chrono::milliseconds(stop_timeout_ms_));   // may reconnect TCP 8080
   if (!start_res.ok) {
     RCLCPP_ERROR(get_logger(), "on_activate ServoMoveStart failed: %s", start_res.detail.c_str());
     cmd_worker_->requestDeactivate();
@@ -534,15 +547,13 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_deactivate
 
 int FrRobotHardwareInterface::faultClass(const StateSnapshot & snap) const
 {
-  const int own = classifyFault(
+  return classifyFault(
     snap, expected_link_loss_count_.load(std::memory_order_acquire),
     protective_stop_.load(std::memory_order_acquire) != ProtectiveStop::None);
-  return own < 2 && emergency_link_->active() ? 2 : own;
 }
 
 void FrRobotHardwareInterface::stopStreamUnlessFaulted()
 {
-  // Own faults only: in a peer's emergency this controller is healthy and has to be stopped.
   // readRt(): lifecycle callbacks and read()/write() never run concurrently (component mutex).
   const int fault = classifyFault(
     state_receiver_->readRt(), expected_link_loss_count_.load(std::memory_order_acquire), false);
@@ -604,6 +615,9 @@ FrRobotHardwareInterface::return_type FrRobotHardwareInterface::write(
   if (fc != 0 || cmd_worker_->sessionFaultStopped()) {
     cmd_worker_->notifyFault();
     return return_type::DEACTIVATE;
+  }
+  if (emergency_link_->active()) {
+    return return_type::DEACTIVATE;   // on_deactivate() sends STOP
   }
 
   std::array<double, 6> q_deg{};
@@ -695,7 +709,7 @@ void FrRobotHardwareInterface::handleGripperActivate(
 
   if (emergency_link_->active()) {
     res->success = false;
-    res->message = "emergency stop of " + emergency_link_->describe();
+    res->message = "linked emergency stop of " + emergency_link_->describe();
     return;
   }
 
@@ -736,6 +750,12 @@ rclcpp_action::GoalResponse FrRobotHardwareInterface::handleGripperGoal(
   }
   if (hw_state_.load(std::memory_order_acquire) != HardwareState::Active) {
     RCLCPP_WARN(get_logger(), "Gripper goal rejected: hardware not Active");
+    return rclcpp_action::GoalResponse::REJECT;
+  }
+  if (emergency_link_->active()) {
+    RCLCPP_WARN(
+      get_logger(), "Gripper goal rejected: linked emergency stop of %s",
+      emergency_link_->describe().c_str());
     return rclcpp_action::GoalResponse::REJECT;
   }
 
@@ -793,7 +813,7 @@ void FrRobotHardwareInterface::gripperTimerCallback()
   const HardwareState hs = hw_state_.load(std::memory_order_acquire);
   const int fc = faultClass(snap);
 
-  if (hs != HardwareState::Active || fc != 0 ||
+  if (hs != HardwareState::Active || fc != 0 || emergency_link_->active() ||
       !isGripperActive(snap.raw, gripper_index_) || snap.raw.gripper_fault != 0)
   {
     gripper_slot_->abortPendingAndFlagInflight(snap.gripper_opening_m);
@@ -843,7 +863,7 @@ void FrRobotHardwareInterface::statusTimerCallback()
   in.cmd_state = cmd_worker_->state();
   in.gripper_busy = cmd_worker_->isGripperBusy();
   in.protective_stop = protective_stop_.load(std::memory_order_acquire);
-  in.peer_emergency = emergency_link_->describe();
+  in.linked_estop = emergency_link_->describe();
   in.expected_link_loss_count = expected_link_loss_count_.load(std::memory_order_acquire);
   in.gripper_command_failures = cmd_worker_->gripperCommandFailures();
   in.now_steady = std::chrono::steady_clock::now();

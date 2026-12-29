@@ -53,16 +53,12 @@ bool StatusReporter::evaluate(
     } else {
       fault_class = classifyFault(in.snap, in.expected_link_loss_count, in.protective_stop != ProtectiveStop::None);
     }
-    if (fault_class < 2 && !in.peer_emergency.empty()) {
-      fault_class = 2;
-    }
     if (fault_class == 3) {
       level = DiagnosticStatus::ERROR;
       message = "link down (possible controller power off)";
     } else if (fault_class == 2) {
       level = DiagnosticStatus::ERROR;
-      message = "emergency stop: " +
-        (in.snap.raw.emergency_stop != 0 ? describeRobotFault(in.snap.raw) : in.peer_emergency);
+      message = "emergency stop: " + describeRobotFault(in.snap.raw);
     } else if (fault_class == 1) {
       level = DiagnosticStatus::ERROR;
       std::string detail = describeRobotFault(in.snap.raw);
@@ -77,6 +73,12 @@ bool StatusReporter::evaluate(
       level = DiagnosticStatus::WARN;
       message = "controller reachable, hardware unconfigured";
     }
+  }
+  if (!in.linked_estop.empty()) {
+    // Next to this machine's own state, not instead of it
+    const std::string linked = "linked emergency stop: " + in.linked_estop;
+    message = message == "ok" ? linked : message + "; " + linked;
+    level = DiagnosticStatus::ERROR;
   }
 
   const std::string now_utc_str = formatUtc(in.now_utc);
@@ -134,6 +136,7 @@ bool StatusReporter::evaluate(
     "enabled",
     fresh ? (in.snap.raw.robot_enable_state == 1 ? "true" : "false") : "unknown");
   add_kv("estop", fresh ? (in.snap.raw.emergency_stop != 0 ? "true" : "false") : "unknown");
+  add_kv("linked_estop", in.linked_estop.empty() ? "none" : in.linked_estop);
   add_kv(
     "safety_stop0", fresh ? (in.snap.raw.safety_stop0 != 0 ? "true" : "false") : "unknown");
   add_kv(

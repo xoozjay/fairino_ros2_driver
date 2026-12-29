@@ -59,8 +59,8 @@ private:
   bool parseParams();
   bool validateInterfaces() const;
   void cacheInterfaceHandles();
-  // The state of the whole machine, own faults and the cell's emergency stop. Everything that
-  // accepts or sends a command goes by this. RT-safe.
+  // Faults of this machine only. The linked emergency stop is a condition of its own,
+  // emergency_link_->active(): this controller is healthy then and does not stop by itself. RT-safe.
   int faultClass(const StateSnapshot & snap) const;
   // Immediate STOP, unless a fault has already made the controller stop by itself.
   void stopStreamUnlessFaulted();

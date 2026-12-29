@@ -79,6 +79,9 @@ if(BUILD_TESTING)
     target_compile_options(${t} PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endforeach()
   target_link_libraries(test_primitives ament_index_cpp::ament_index_cpp)
+
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_dual_fr_cell_launch test/test_dual_fr_cell_launch.py)
 endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)

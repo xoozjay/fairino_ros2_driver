@@ -275,6 +275,34 @@ TEST_F(DriverServoAndFaultsTest, StopIsSentWhileServoJIsStillInFlight)
   EXPECT_EQ(rig.ctrl->stopCount(), 2u);
 }
 
+// A STOP without a reply closes TCP 8080; the next session must be able to stop again.
+TEST_F(DriverServoAndFaultsTest, ActivationRestoresTheStopChannel)
+{
+  TestRig rig;
+  fr_robot_driver::test_support::UrdfOptions opt;
+  opt.stop_timeout_ms = 100;
+  rig.setup(opt);
+  ASSERT_EQ(rig.hw->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+
+  const auto stream_and_deactivate = [&](double deg) {
+      ASSERT_EQ(rig.hw->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+      const auto servo_calls = rig.ctrl->callCount("ServoJ");
+      const auto ends = rig.ctrl->callCount("ServoMoveEnd");
+      rig.setCmd("shoulder_pan_joint/position", deg * kDegToRad);
+      rig.cycle();
+      ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoJ") > servo_calls; }));
+      ASSERT_EQ(rig.hw->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+      ASSERT_TRUE(waitUntil([&]() { return rig.ctrl->callCount("ServoMoveEnd") > ends; }));
+    };
+  rig.ctrl->setInstantReplyEnabled(false);
+  stream_and_deactivate(1.0);
+  rig.ctrl->setInstantReplyEnabled(true);
+
+  const auto stops = rig.ctrl->stopCount();
+  stream_and_deactivate(2.0);
+  EXPECT_GT(rig.ctrl->stopCount(), stops);
+}
+
 // A faulted controller has stopped by itself: no STOP.
 TEST_F(DriverServoAndFaultsTest, RobotFaultWhileStreamingSendsNoStop)
 {

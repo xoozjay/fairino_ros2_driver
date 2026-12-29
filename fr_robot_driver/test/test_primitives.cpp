@@ -254,6 +254,44 @@ TEST(StatusReporterTest, UnknownValuesCadenceAndReconnectWhileUnconfigured)
   EXPECT_NE(findValue(msg, "previous").find("link down"), std::string::npos);
 }
 
+TEST(StatusReporterTest, LinkedEmergencyStopHidesNoOwnFault)
+{
+  StatusReporter::Input in;
+  in.hw_state = HardwareState::Inactive;
+  in.snap.link_up = true;
+  in.snap.ever_received = true;
+  in.snap.raw.robot_enable_state = 1;
+  in.linked_estop = "/bob/bob_fr_robot_hw/emergency_stop";
+  in.now_steady = std::chrono::steady_clock::now();
+  in.now_utc = std::chrono::system_clock::now();
+
+  StatusReporter reporter("fr_robot", "127.0.0.1", true, 1);
+  diagnostic_msgs::msg::DiagnosticStatus msg;
+  ASSERT_TRUE(reporter.evaluate(in, msg));
+  EXPECT_EQ(msg.level, diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+  EXPECT_EQ(findValue(msg, "fault_class"), "0");
+  EXPECT_EQ(findValue(msg, "linked_estop"), in.linked_estop);
+  EXPECT_NE(msg.message.find(in.linked_estop), std::string::npos);
+
+  in.snap.raw.collision_state = 1;
+  ASSERT_TRUE(reporter.evaluate(in, msg));
+  EXPECT_EQ(findValue(msg, "fault_class"), "1");
+  EXPECT_NE(msg.message.find("collision"), std::string::npos);
+  EXPECT_NE(msg.message.find(in.linked_estop), std::string::npos);
+
+  in.snap.link_up = false;
+  ASSERT_TRUE(reporter.evaluate(in, msg));
+  EXPECT_EQ(findValue(msg, "fault_class"), "3");
+  EXPECT_NE(msg.message.find("link down"), std::string::npos);
+
+  in.snap.link_up = true;
+  in.snap.raw.collision_state = 0;
+  in.linked_estop.clear();
+  ASSERT_TRUE(reporter.evaluate(in, msg));
+  EXPECT_EQ(msg.level, diagnostic_msgs::msg::DiagnosticStatus::OK);
+  EXPECT_EQ(findValue(msg, "linked_estop"), "none");
+}
+
 TEST(StatusReporterTest, NamesTheCauseOfAProtectiveStop)
 {
   StatusReporter::Input in;

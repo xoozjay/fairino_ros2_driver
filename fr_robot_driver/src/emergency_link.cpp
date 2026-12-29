@@ -65,7 +65,7 @@ std::string EmergencyLink::describe() const
   std::string out;
   for (const auto & peer : peers_) {
     if (!ok(*peer)) {
-      out += (out.empty() ? "linked machine " : ", ") + peer->topic;
+      out += (out.empty() ? "" : ", ") + peer->topic;
     }
   }
   return out;
