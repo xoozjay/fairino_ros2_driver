@@ -11,7 +11,7 @@ JOINTS = ('shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
           'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint')
 CELL = {
     'alice': {'model': 'fairino5_v6', 'xyz': '-0.5 0.1 0.8', 'rpy': '0 0 1.5', 'gripper': 'pgi140'},
-    'bob': {'model': 'fairino3_mt_v6', 'xyz': '0.6 0 0.8', 'rpy': '0 0 0', 'gripper': 'none'},
+    'bob': {'model': 'fairino3_v6', 'xyz': '0.6 0 0.8', 'rpy': '0 0 0', 'gripper': 'none'},
 }
 
 
@@ -44,13 +44,14 @@ def srdf(config):
 
 def test_each_arm_uses_its_model_and_base_pose(urdf):
     joints = {j.get('name'): j for j in urdf.findall('joint')}
-    for arm, pan_velocity in (('alice', 3.15), ('bob', 2.618)):
+    # upper arm lengths: docs/robot_dh_params.md, a of Joint2
+    for arm, upper_arm in (('alice', 0.425), ('bob', 0.28)):
         base = next(j for j in joints.values() if j.find('child').get('link') == f'{arm}_base_link')
         assert base.find('parent').get('link') == 'world'
         assert base.find('origin').get('xyz') == CELL[arm]['xyz']
         assert base.find('origin').get('rpy') == CELL[arm]['rpy']
-        limit = joints[f'{arm}_shoulder_pan_joint'].find('limit')
-        assert float(limit.get('velocity')) == pan_velocity
+        elbow = joints[f'{arm}_elbow_joint'].find('origin').get('xyz').split()
+        assert abs(float(elbow[0])) == upper_arm
 
 
 def test_srdf_refers_to_the_urdf(urdf, srdf):

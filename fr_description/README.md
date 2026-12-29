@@ -39,9 +39,8 @@ ros2 launch fr_description view_robot.launch.py model:=fairino20_v6
 
 ## 支持型号
 
-fairino3_v5, fairino5_v5, fairino10_v5, fairino3_v6, fairino3_mt_v6,
-fairino5_v6, fairino10_v6, fairino16_v6, fairino20_v6, fairino30_v6,
-fr3wml, fr3wms, fr5wm
+fairino3_v5, fairino5_v5, fairino10_v5, fairino3_v6, fairino5_v6,
+fairino10_v6, fairino16_v6, fairino20_v6, fairino30_v6, fr3wml, fr3wms, fr5wm
 
 新增型号：在 `config/<model>/` 放 4 个参数文件、在 `meshes/<model>/` 放 mesh（格式同
 现有型号），宏无需改动。

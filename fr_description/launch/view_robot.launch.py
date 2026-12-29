@@ -23,7 +23,6 @@ MODELS = [
     "fairino5_v5",
     "fairino10_v5",
     "fairino3_v6",
-    "fairino3_mt_v6",
     "fairino5_v6",
     "fairino10_v6",
     "fairino16_v6",

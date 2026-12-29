@@ -59,9 +59,9 @@ TEST(RobotModelTest, MapsAllKnownModelsAndRejectsUnknown)
   EXPECT_STREQ(descriptionModelFor("FRCustom(7)-V1-001(FR3-WML)"), "fr3wml");
   EXPECT_STREQ(descriptionModelFor("FRCustom(7)-V1-001(FR3-WMS)"), "fr3wms");
   EXPECT_STREQ(descriptionModelFor("FRCustom(8)-V1-001(FR5WM)"), "fr5wm");
-  EXPECT_STREQ(descriptionModelFor("FRCustom(9)-V1-001(FR3MT)"), "fairino3_mt_v6");
 
   EXPECT_EQ(descriptionModelFor(""), nullptr);
   EXPECT_EQ(descriptionModelFor("FR5-V1-000(V4.0)"), nullptr);
   EXPECT_EQ(descriptionModelFor("FR5-V1-002(V6.0 Mirror)"), nullptr);
+  EXPECT_EQ(descriptionModelFor("FRCustom(9)-V1-001(FR3MT)"), nullptr);
 }

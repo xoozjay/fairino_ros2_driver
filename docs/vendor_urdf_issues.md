@@ -11,8 +11,7 @@
 | link 名大小写不一致：FR* 系列用 `wrist3_Link`（大写 L），v6 系列用 `wrist3_link` | 全部 FR*.urdf | 统一为 `wrist_3_link` 等规范名 |
 | 关节名两套：`j1..j6` 与 `joint1..joint6`（fairino3_mt_v6） | 混用 | 统一为 `shoulder_pan_joint … wrist_3_joint` |
 | 拼写错误 `uppperarm_link`（三个 p） | `fairino30_v6.urdf` | 统一为 `upper_arm_link` |
-| robot name 缺下划线：`fairino3mt_v6_robot` | `fairino3_mt_v6.urdf` | 顶层 `<robot name>` 由消费方决定 |
-| 全部 link 缺 `<collision>` | `fairino3_mt_v6.urdf` | 保留现状（YAML 中 `mesh: null`，宏按需省略） |
+| 全部 link 缺 `<collision>` | `fairino3_mt_v6.urdf` | 不收录该型号：没有碰撞几何，MoveIt 不会避开它 |
 | FR* 系列引用相对 mesh 路径 `../meshes/...`（URDF 加载期无法解析） | 全部 FR*.urdf | 重写为 `package://fr_description/meshes/...` |
 | 零值 `<dynamics>`/`<calibration>`/`<safety_controller>`（SolidWorks 导出噪音） | 全部 | 丢弃 |
 

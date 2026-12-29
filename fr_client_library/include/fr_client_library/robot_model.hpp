@@ -24,7 +24,6 @@ inline constexpr ModelEntry kKnownModels[] = {
   {"FRCustom(7)-V1-001(FR3-WML)", "fr3wml"},
   {"FRCustom(7)-V1-001(FR3-WMS)", "fr3wms"},
   {"FRCustom(8)-V1-001(FR5WM)", "fr5wm"},
-  {"FRCustom(9)-V1-001(FR3MT)", "fairino3_mt_v6"},
 };
 
 // Returns nullptr if the model has no kinematics mapping in fr_description.

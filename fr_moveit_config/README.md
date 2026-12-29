@@ -4,7 +4,7 @@ MoveIt 2 configuration for Fairino robots, one arm or the dual-robot cell.
 
 ## Features
 
-- **Parameterized configuration**: Single handwritten configuration package supporting all Fairino models (`fairino3_v5`, `fairino5_v5`, `fairino10_v5`, `fairino3_v6`, `fairino3_mt_v6`, `fairino5_v6`, `fairino10_v6`, `fairino16_v6`, `fairino20_v6`, `fairino30_v6`, `fr3wml`, `fr3wms`, `fr5wm`) and optional end-effector grippers (DH-Robotics `pgi140`). Known limit (TODO.md): a non-empty `tf_prefix` does not work yet with `move_group.launch.py`; the dual cell below is not affected.
+- **Parameterized configuration**: Single handwritten configuration package supporting the Fairino models of `fr_description` (`fairino3_v5`, `fairino5_v5`, `fairino10_v5`, `fairino3_v6`, `fairino5_v6`, `fairino10_v6`, `fairino16_v6`, `fairino20_v6`, `fairino30_v6`, `fr3wml`, `fr3wms`, `fr5wm`) and optional end-effector grippers (DH-Robotics `pgi140`). Known limit (TODO.md): a non-empty `tf_prefix` does not work yet with `move_group.launch.py`; the dual cell below is not affected.
 - **Planners**: Default OMPL planning pipeline with Pilz Industrial Motion Planner (`PTP`, `LIN`, `CIRC`, and the sequence capabilities `MoveGroupSequenceAction` / `MoveGroupSequenceService`).
 - **Safety**:
   - Finger-to-finger CAD self-collision is disabled per design.

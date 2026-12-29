@@ -38,7 +38,7 @@
     uppperarm_link typo and case inconsistencies -> canonical link names).
   -->
 
-  <!-- Internal helper: one arm link (inertial + optional visual/collision) -->
+  <!-- Internal helper: one arm link (inertial, visual, collision) -->
   <xacro:macro name="_fr_link" params="link_name tf_prefix p v c">
     <link name="${tf_prefix}${link_name}">
       <inertial>
@@ -48,25 +48,21 @@
                  ixz="${p['inertia']['ixz']}" iyy="${p['inertia']['iyy']}"
                  iyz="${p['inertia']['iyz']}" izz="${p['inertia']['izz']}"/>
       </inertial>
-      <xacro:if value="${v['mesh'] is not None}">
-        <visual>
-          <origin xyz="${v['xyz']}" rpy="${v['rpy']}"/>
-          <geometry>
-            <mesh filename="${v['mesh']}"/>
-          </geometry>
-          <material name="">
-            <color rgba="${v['rgba']}"/>
-          </material>
-        </visual>
-      </xacro:if>
-      <xacro:if value="${c['mesh'] is not None}">
-        <collision>
-          <origin xyz="${c['xyz']}" rpy="${c['rpy']}"/>
-          <geometry>
-            <mesh filename="${c['mesh']}"/>
-          </geometry>
-        </collision>
-      </xacro:if>
+      <visual>
+        <origin xyz="${v['xyz']}" rpy="${v['rpy']}"/>
+        <geometry>
+          <mesh filename="${v['mesh']}"/>
+        </geometry>
+        <material name="">
+          <color rgba="${v['rgba']}"/>
+        </material>
+      </visual>
+      <collision>
+        <origin xyz="${c['xyz']}" rpy="${c['rpy']}"/>
+        <geometry>
+          <mesh filename="${c['mesh']}"/>
+        </geometry>
+      </collision>
     </link>
   </xacro:macro>
 
