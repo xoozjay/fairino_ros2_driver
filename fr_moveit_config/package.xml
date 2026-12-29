@@ -5,7 +5,7 @@
   <version>0.1.0</version>
   <description>MoveIt 2 configuration for Fairino robots, one arm or a dual-robot cell</description>
   <maintainer email="dev@fairino.local">fairino_ros2_driver contributors</maintainer>
-  <license>BSD-3-Clause</license>
+  <license>AGPL-3.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
