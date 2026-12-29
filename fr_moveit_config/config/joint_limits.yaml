@@ -1,35 +1,28 @@
-# Default scaling and acceleration limits for trajectory generators (Pilz / TOTG)
+# Default scaling and acceleration limits for trajectory generators (Pilz / TOTG).
+# Velocity limits come from the URDF of each model.
 default_velocity_scaling_factor: 0.1
 default_acceleration_scaling_factor: 0.1
 
 joint_limits:
   shoulder_pan_joint:
-    has_velocity_limits: true
-    max_velocity: 3.15
     has_acceleration_limits: true
     max_acceleration: 5.0
   shoulder_lift_joint:
-    has_velocity_limits: true
-    max_velocity: 3.15
     has_acceleration_limits: true
     max_acceleration: 5.0
   elbow_joint:
-    has_velocity_limits: true
-    max_velocity: 3.15
     has_acceleration_limits: true
     max_acceleration: 5.0
   wrist_1_joint:
-    has_velocity_limits: true
-    max_velocity: 3.20
     has_acceleration_limits: true
     max_acceleration: 5.0
   wrist_2_joint:
-    has_velocity_limits: true
-    max_velocity: 3.20
     has_acceleration_limits: true
     max_acceleration: 5.0
   wrist_3_joint:
-    has_velocity_limits: true
-    max_velocity: 3.20
     has_acceleration_limits: true
     max_acceleration: 5.0
+  # Only lets MoveIt time a gripper plan; the gripper moves at its own speed (sdk_quirks G12)
+  left_finger_joint:
+    has_acceleration_limits: true
+    max_acceleration: 1.0

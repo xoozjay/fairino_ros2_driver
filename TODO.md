@@ -30,9 +30,6 @@
       它实际在 `moveit_simple_controller_manager` 下，前缀未加上（MoveIt 找不到控制这些关节的控制器）；`joint_limits.yaml`
       的键与夹爪关节同样无前缀（Pilz 缺加速度限位）。README 所称"任意 tf_prefix"不成立 —— done when: 修复并加带
       `tf_prefix` 的配置测试
-- [ ] `fr_moveit_config/config/joint_limits.yaml` 对所有型号写死 FR5 速度（3.15/3.20 rad/s），覆盖 URDF；`fairino3_mt_v6`
-      的 URDF 为 2.618/3.141，MoveIt 会超速规划，命令被 `enforce_command_limits` 钳住、跟不上轨迹 —— done when: 速度只取自
-      URDF，此文件只留加速度
 - [ ] 多机规划场景（双臂互碰检查）——ros2_control 不查碰撞，工作台 demo 的互穿轨迹要靠它拒绝
 
 ### 单元组合层
