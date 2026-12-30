@@ -46,6 +46,19 @@ target_link_libraries(${PROJECT_NAME}
     pluginlib::pluginlib)
 
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
+
+# A new ROS process on this host can stop everything a running one publishes for 333 ms, fixed in
+# Fast DDS 3.2.6 (eProsima/Fast-DDS#6535). A peer may only count as silent after longer than that.
+# The package is called fastrtps up to 2.x, the series of Jazzy.
+find_package(fastrtps QUIET)
+if(fastrtps_FOUND AND fastrtps_VERSION VERSION_LESS 3.2.6)
+  set(emergency_peer_timeout_ms 400)
+else()
+  set(emergency_peer_timeout_ms 200)
+endif()
+message(STATUS "Linked emergency stop: peer timeout ${emergency_peer_timeout_ms} ms")
+target_compile_definitions(${PROJECT_NAME}
+  PRIVATE EMERGENCY_PEER_TIMEOUT_MS=${emergency_peer_timeout_ms})
 target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 pluginlib_export_plugin_description_file(hardware_interface fr_robot_driver.xml)

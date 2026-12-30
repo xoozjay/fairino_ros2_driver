@@ -11,7 +11,8 @@ namespace
 using namespace std::chrono_literals;
 
 constexpr auto kPublishPeriod = 20ms;
-constexpr std::chrono::nanoseconds kPeerTimeout = 200ms;
+constexpr std::chrono::nanoseconds kPeerTimeout =
+  std::chrono::milliseconds(EMERGENCY_PEER_TIMEOUT_MS);  // CMakeLists.txt: depends on Fast DDS
 
 int64_t steadyNowNs()
 {

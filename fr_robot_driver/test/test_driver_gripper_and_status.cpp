@@ -853,6 +853,6 @@ TEST_F(LinkedEmergencyStopTest, PowerCutOfBothMachines)
 TEST_F(LinkedEmergencyStopTest, LosingTheOtherDriverIsAnEmergency)
 {
   right.reset();
-  EXPECT_TRUE(left.waitInactive(500ms));   // 200 ms without a message, plus scheduling
+  EXPECT_TRUE(left.waitInactive(700ms));   // up to 400 ms without a message, plus scheduling
   EXPECT_FALSE(left.activate());
 }
