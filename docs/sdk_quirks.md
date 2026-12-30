@@ -260,6 +260,7 @@ curl -s -H 'Content-Type: text/xml' http://192.168.58.2:20003/RPC2 --data \
 | F5 📋 | **`ResetAllError` 不会掉使能**（3.8.4 维护者确认） | 复位后无需 `RobotEnable`，但仍以状态帧 `rbtEnableState` 为准 |
 | F6 📋 | `RobotEnable(0/1)` 会触发机械臂内部继电器（响声明显）。真机：下使能 → 状态帧 `rbtEnableState=0`、无故障码；`RobotEnable(1)` 后即恢复，无需 `ResetAllError` | 驱动不使能、不下使能；下使能时驱动判机器人故障（等级 1）并停发，上使能后由操作者重新激活 |
 | F7 🔍 | **停机类型可在 Web 界面“初始设置 → 安全”设置**（官方手册 3.8.4 `CobotsManual/safety.rst`）：急停停机 0 直接断电，1a 减速后切断本体电源，1b 减速后只去使能、不切断本体电源；保护性停机 0、1 断电，2 只停住。F4 是现场那台的表现。❓ 急停停机 1b 时状态帧是否报 `EmergencyStop=1` | 上真机前核对每台的设置；联动急停靠 `EmergencyStop=1` 或断链触发 |
+| F8 🔍📋 | **静止时的碰撞检测会让机械臂自动进入拖动模式**：官方手册 3.8.4 `CobotsManual/base.rst`“静态下碰撞检测”，关节扭矩的指令与反馈相差过大即触发。真机（3.8.4.2，FR5 V6.0，碰撞阈值由维护者设为 25，2026-12-30）手推 J2 触发两次：`robot_state` 变为 4，约 1 s 后 `robot_mode` 由 2 回到 1，再过 1–2 s `robot_state` 回到 1；`collisionState`、`main_code` 始终为 0。触发时 `jt_cur_tor − jt_tgt_tor` 为 0.48 与 0.54，峰值 0.476 的两次未触发。触发后机械臂随外力移动，J2 约 0.2 s 走了 9°，最快约 70°/s。❓ 阈值 25 与原始值 0.48 的换算关系 | 驱动按 `robot_state == 4` 判机器人故障并停发，不能只看 `collisionState`；接触类任务须在触发之前自己停下 |
 
 ## 七、构建
 

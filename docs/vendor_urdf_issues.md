@@ -1,6 +1,6 @@
 # Vendor URDF 已知问题（迁移记录）
 
-> **状态（已全部解决）**：以下问题来自 vendored URDF（上游
+> **状态（除“未解决”一节外均已解决）**：以下问题来自 vendored URDF（上游
 > [frcobot_ros2](https://github.com/FAIR-INNOVATION/frcobot_ros2)），已全部被
 > `fr_description` 的命名规范化吸收——vendor 文件仅存于
 > `references/fairino_vendor/` 作只读基线。本文保留作迁移记录与对照。
@@ -14,6 +14,13 @@
 | 全部 link 缺 `<collision>` | `fairino3_mt_v6.urdf` | 不收录该型号：没有碰撞几何，MoveIt 不会避开它 |
 | FR* 系列引用相对 mesh 路径 `../meshes/...`（URDF 加载期无法解析） | 全部 FR*.urdf | 重写为 `package://fr_description/meshes/...` |
 | 零值 `<dynamics>`/`<calibration>`/`<safety_controller>`（SolidWorks 导出噪音） | 全部 | 丢弃 |
+
+## 未解决
+
+- **上臂、前臂质心的 x 方向反了**：连杆坐标系里肘与腕在 −x 方向，质心却写在 +x，例如 `fairino5_v6` 的上臂质心落在肩关节
+  下方。`fr_description` 原样沿用。涉及 `fairino3_v6`、`fairino5_v6`、`fairino10_v6`、`fairino16_v6`、`fairino20_v6`、
+  `fairino30_v6`、`fr3wml`、`fr3wms`；`fairino5_v5` 只有前臂。真机佐证（FR5 V6.0，2026-12-30）：J2 转 11° 时控制箱的指令扭矩
+  变为 2 倍，按现有质心算重力矩只变 8 %，翻转 x 后变为 2.7 倍。影响重力矩、动力学计算与仿真，不影响运动学、碰撞检查与轨迹规划。
 
 ## 背景说明
 

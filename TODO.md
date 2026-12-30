@@ -40,6 +40,11 @@
       —— done when: 两臂各自执行轨迹且互不越界
 - [ ] 双机烧杯倾倒 demo：一臂倾倒，接液的一臂静止 —— done when: 真机装水倾倒成功
 
+### 描述包（fr_description）
+
+- [ ] 8 个型号的上臂与前臂、`fairino5_v5` 的前臂质心 x 方向反了（[docs/vendor_urdf_issues.md](docs/vendor_urdf_issues.md)“未解决”）
+      —— done when: 质心改正，按 URDF 算的重力矩随姿态的变化与真机一致
+
 ### 单元组合层
 
 - [ ] 单机工作单元（对标 `my_robot_cell`）；双机已有 `dual_cell.launch.py`
