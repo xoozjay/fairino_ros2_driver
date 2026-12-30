@@ -22,6 +22,8 @@
 - [ ] 真机双机 MoveIt（`fr_moveit_config` 的 `dual_cell.launch.py`，显式 `alice_ip` / `bob_ip`；驱动层已验证）—— done when: 两台基座
       位姿已标定；共用的外部急停已接好并确认能同时停下两台（`fr_robot_driver/README.md`“双机工作台 demo”）；会相撞的目标被拒，低速
       轨迹执行成功
+- [ ] `effort`、`effort_target` 的换算系数（`docs/sdk_quirks.md` R9）只在 FR5 V6.0 的 J2 上有实测佐证 —— done when: 法兰挂已知
+      重量，读数变化与算出的关节力矩一致
 - [ ] 样条（passthrough）：按 UR passthrough 的方式把整条轨迹交给控制箱；`NewSplinePoint` 不收时间戳，轨迹的时间参数化
       传不过去 —— done when: 评估精度、延迟与中止语义后决定是否立计划
 

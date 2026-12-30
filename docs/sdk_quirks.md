@@ -62,7 +62,7 @@ GIT_LFS_SKIP_SMUDGE=1 git -C references/fr_documentation switch --detach 3.8.4
 | 用途 | 字段（偏移） |
 |---|---|
 | 帧头 | `frame_head`(0) `frame_cnt`(2) `data_len`(3) |
-| 关节 | `jt_cur_pos`(16) deg、`actual_qd`(160) deg/s、`jt_cur_tor`(384) N·m |
+| 关节 | `jt_cur_pos`(16) deg、`actual_qd`(160) deg/s、`jt_cur_tor`(384) 原始值（R9） |
 | 故障/状态 | `program_state`(5) `robot_state`(6) `main_code`(7) `sub_code`(11) `robot_mode`(15) `EmergencyStop`(549) `motion_done`(550) `collisionState`(559) `safety_stop0/1_state`(564/565) `rbtEnableState`(771) |
 | 位姿 | `tl_cur_pos`(64) `flange_cur_pos`(112)：mm + 绕固定轴 X/Y/Z 的 deg；`tool`(432) `user`(436) |
 | IO | `cl_dgt_output_h/l`(440/441) `tl_dgt_output_l`(442) `cl_dgt_input_h/l`(443/444) `tl_dgt_input_l`(445) `cl_analog_input`(446) `tl_anglog_input`(450) |
@@ -228,9 +228,10 @@ curl -s -H 'Content-Type: text/xml' http://192.168.58.2:20003/RPC2 --data \
 | R3 🔍 | **出错时 SDK 把状态包 `memset` 成 0**（`CloseRPC`、指令线程出错、看门狗）；`RecvPkg` 帧头非 `0x5A5A` 时**返回 0 且缓冲为全零**，状态线程照样拷贝 → **关节位置读成全 0 却像有效数据** | 只接受帧头与校验和都正确的整帧（`frame_cnt` 是否在变没有检查，见 TODO.md）；**绝不用全零状态初始化命令**（否则激活瞬间机械臂冲向零位） |
 | R4 🔍 | 帧同步不会找 `0x5A5A` 重新对齐：一旦错位就持续出错 | 自研接收器按帧头搜索重同步 |
 | R5 🔍📋 | `frame_cnt` 是 `uint8_t`（256 回绕）；仿真器上**每帧递增 2**（5, 7, 9…） | 判断"新帧"用 `!=`，不要假设 +1，也不要比大小 |
-| R6 🔍 | 单位：`jt_cur_pos` 度，`jt_cur_tor` Nm；❓ `actual_qd` 推测为 deg/s 待确认 | 同 S7 |
+| R6 🔍 | 单位：`jt_cur_pos` 度，`jt_cur_tor` 官方写 Nm，与真机不符（R9）；❓ `actual_qd` 推测为 deg/s 待确认 | 同 S7 |
 | R7 📋 | **`flange_cur_pos` 的约定（仿真器 6 个位形实测）**：mm 与 deg，在 URDF `base_link` 坐标系下，姿态 `R = Rz(rz)·Ry(ry)·Rx(rx)`，位置 = `fr_description` 的 FK（`wrist_3` 沿 z 偏 `flange_offset`）；与 FK 的差 ≤ 0.25 mm / 0.1°。`tl_cur_pos`（TCP）在未配置工具时与它相同 ❓真机 | 用于 configure 与激活时的法兰核对（`fr_robot_driver/README.md`）；比较姿态用旋转矩阵，不用欧拉角 |
 | R8 📋 | **型号字符串**：`GetSoftwareVersion` 的第一个字符串，如 `FR5-V1-002(V6.0)`；完整型号表见官方手册 `CobotsManual/system.rst`（FR3/5/10/16/20/30 的 V5.0 与 V6.0 代、FR3-WML/WMS、FR5WM、FR3MT 等）。**真机验证过的只有 FR5 V6.0 与 FR5 V5.0** | `robot_model.hpp` 映射到 `fr_description` 机型（含 FR3/FR5/FR10 的 V5.0）；不在表里的（更早的型号、Mirror、FR3MT 等）视为未知 |
+| R9 📋 | **`jt_cur_tor` 不是关节侧的 N·m**（官方文档写 N·m；真机 3.8.4.2，FR5 V6.0，2026-12-30）：静止且重力矩为十 N·m 量级时读数只有约 0.1，符号与重力矩一致。J2 转 11° 时，指令值 `jt_tgt_tor`(900) 的变化与估算的重力矩变化之比约 1 : 100，像是减速器之前的电机侧扭矩；❓ 其他关节与机型的系数未用已知负载核对。读数是定步长的：J1–J3 为 0.001，J4–J6 为 0.00032。`jointDriverTorque`(775) 与 `jt_cur_tor` 是同一个量。静止时波动（标准差）约 0.001，手推 J2 时变化达 0.5。`jointDriverTemperature`(823) 恒为 0 | 插件乘以系数后发布 `effort`（`jt_cur_tor`）与 `effort_target`（`jt_tgt_tor`），单位为关节侧 N·m；`RobotState` 里仍是原始值 |
 
 ## 五、生命周期与线程
 

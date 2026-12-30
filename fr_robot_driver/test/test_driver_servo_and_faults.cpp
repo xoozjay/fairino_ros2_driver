@@ -180,13 +180,15 @@ TEST_F(DriverServoAndFaultsTest, JointTorqueIsExposedAsEffortInNewtonMetres)
   ASSERT_EQ(rig.hw->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
 
   rig.ctrl->modifyState([](auto & f) {
-    f.jt_cur_tor[1] = -42.5;
-    f.jt_cur_tor[5] = 1.25;
+    f.jt_cur_tor[1] = -0.5;
+    f.jt_tgt_tor[1] = -0.25;
+    f.jt_cur_tor[5] = 0.125;
   });
   EXPECT_TRUE(waitUntil([&]() {
     rig.cycle();
-    return rig.getState("shoulder_lift_joint/effort") == -42.5 &&
-           rig.getState("wrist_3_joint/effort") == 1.25;
+    return rig.getState("shoulder_lift_joint/effort") == -50.0 &&
+           rig.getState("shoulder_lift_joint/effort_target") == -25.0 &&
+           rig.getState("wrist_3_joint/effort") == 12.5;
   }));
 }
 

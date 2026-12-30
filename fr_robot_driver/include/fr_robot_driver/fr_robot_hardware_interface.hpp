@@ -91,6 +91,7 @@ private:
 
   bool allow_unverified_version_ = false;
   std::string model_;
+  std::array<double, 6> torque_scale_{};
   bool allow_unknown_model_ = false;
   bool fk_check_ = true;
   double fk_pos_tol_mm_ = 10.0;
@@ -114,6 +115,7 @@ private:
   std::array<hardware_interface::StateInterface::SharedPtr, 6> joint_pos_state_{};
   std::array<hardware_interface::StateInterface::SharedPtr, 6> joint_vel_state_{};
   std::array<hardware_interface::StateInterface::SharedPtr, 6> joint_eff_state_{};
+  std::array<hardware_interface::StateInterface::SharedPtr, 6> joint_eff_target_state_{};
   std::array<hardware_interface::CommandInterface::SharedPtr, 6> joint_pos_cmd_{};
   hardware_interface::StateInterface::SharedPtr fault_class_state_;
   hardware_interface::StateInterface::SharedPtr speed_scaling_state_;

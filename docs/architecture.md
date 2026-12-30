@@ -119,7 +119,7 @@ flowchart LR
     mg["move_group"]
 
     jtc -->|"&lt;p&gt;*_joint/position（命令）"| hw
-    hw -->|"关节 position、velocity、effort<br/>&lt;p&gt;fr_status/fault_class<br/>&lt;p&gt;speed_scaling/speed_scaling_factor<br/>&lt;p&gt;left_finger_joint/position"| jsb
+    hw -->|"关节 position、velocity、effort、effort_target<br/>&lt;p&gt;fr_status/fault_class<br/>&lt;p&gt;speed_scaling/speed_scaling_factor<br/>&lt;p&gt;left_finger_joint/position"| jsb
     hw -->|状态接口| jtc
 
     jsb -->|"/&lt;ns&gt;/joint_states<br/>/&lt;ns&gt;/dynamic_joint_states"| rsp

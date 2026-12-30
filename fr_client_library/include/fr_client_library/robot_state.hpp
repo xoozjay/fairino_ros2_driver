@@ -17,7 +17,9 @@ struct RobotState
   uint8_t frame_cnt = 0;
   std::array<double, 6> q_deg{};          // joint positions [deg]
   std::array<double, 6> qd_deg_s{};       // joint velocities [deg/s]
-  std::array<double, 6> tau_nm{};         // joint torques [N*m]
+  // Raw torques: the vendor documents N*m, but they are not joint-side torque (docs/sdk_quirks.md R9).
+  std::array<double, 6> tau_raw{};        // measured (jt_cur_tor)
+  std::array<double, 6> tau_target_raw{}; // commanded (jt_tgt_tor); software before 3.8.2 does not send it: 0
   std::array<double, 6> flange_pose{};    // x, y, z [mm], rx, ry, rz [deg] (R = Rz*Ry*Rx)
   int32_t main_code = 0;
   int32_t sub_code = 0;

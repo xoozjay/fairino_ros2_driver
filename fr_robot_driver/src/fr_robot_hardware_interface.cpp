@@ -24,6 +24,10 @@ constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
 constexpr double kPointChangeEpsDeg = 1e-4;
 constexpr double kArmStationaryThresholdDegS = 0.5;
 constexpr double kGripperMaxForceN = 140.0;
+// Magic numbers: the controller's raw torque times these is joint-side torque in N*m.
+constexpr std::array<double, 6> kTorqueScale{100.0, 100.0, 100.0, 100.0, 100.0, 100.0};
+constexpr std::array<double, 6> kTorqueScaleFr3w{121.0, 121.0, 121.0, 101.0, 101.0, 101.0};
+constexpr char kEffortTarget[] = "effort_target";
 
 std::string getParamOr(
   const std::unordered_map<std::string, std::string> & params, const std::string & key,
@@ -142,6 +146,7 @@ bool FrRobotHardwareInterface::parseParams()
 
     allow_unverified_version_ = getBoolOr(p, "allow_unverified_version", false);
     model_ = getParamOr(p, "model", "");
+    torque_scale_ = (model_ == "fr3wml" || model_ == "fr3wms") ? kTorqueScaleFr3w : kTorqueScale;
     allow_unknown_model_ = getBoolOr(p, "allow_unknown_model", false);
     fk_check_ = getBoolOr(p, "fk_check", true);
     fk_pos_tol_mm_ = getDoubleOr(p, "fk_position_tolerance_mm", 10.0);
@@ -203,9 +208,12 @@ bool FrRobotHardwareInterface::validateInterfaces() const
         joint_state_interfaces_.find(jname + "/" + hardware_interface::HW_IF_VELOCITY) ==
         joint_state_interfaces_.end() ||
         joint_state_interfaces_.find(jname + "/" + hardware_interface::HW_IF_EFFORT) ==
-        joint_state_interfaces_.end())
+        joint_state_interfaces_.end() ||
+        joint_state_interfaces_.find(jname + "/" + kEffortTarget) == joint_state_interfaces_.end())
     {
-      RCLCPP_ERROR(get_logger(), "Joint '%s' missing required position/velocity/effort interfaces", jname.c_str());
+      RCLCPP_ERROR(
+        get_logger(), "Joint '%s' missing required position/velocity/effort/effort_target interfaces",
+        jname.c_str());
       return false;
     }
   }
@@ -244,6 +252,7 @@ void FrRobotHardwareInterface::cacheInterfaceHandles()
       get_state_interface_handle(jname + "/" + hardware_interface::HW_IF_VELOCITY);
     joint_eff_state_[i] =
       get_state_interface_handle(jname + "/" + hardware_interface::HW_IF_EFFORT);
+    joint_eff_target_state_[i] = get_state_interface_handle(jname + "/" + kEffortTarget);
     joint_pos_cmd_[i] =
       get_command_interface_handle(jname + "/" + hardware_interface::HW_IF_POSITION);
   }
@@ -516,7 +525,9 @@ FrRobotHardwareInterface::CallbackReturn FrRobotHardwareInterface::on_activate(
     std::ignore = set_command(joint_pos_cmd_[i], q_rad, true);
     std::ignore = set_state(joint_pos_state_[i], q_rad, true);
     std::ignore = set_state(joint_vel_state_[i], snap.raw.qd_deg_s[i] * kDegToRad, true);
-    std::ignore = set_state(joint_eff_state_[i], snap.raw.tau_nm[i], true);
+    std::ignore = set_state(joint_eff_state_[i], snap.raw.tau_raw[i] * torque_scale_[i], true);
+    std::ignore =
+      set_state(joint_eff_target_state_[i], snap.raw.tau_target_raw[i] * torque_scale_[i], true);
   }
   protective_stop_.store(ProtectiveStop::None, std::memory_order_release);
   write_tick_ = 0;
@@ -585,7 +596,9 @@ FrRobotHardwareInterface::return_type FrRobotHardwareInterface::read(
   for (std::size_t i = 0; i < 6; ++i) {
     std::ignore = set_state(joint_pos_state_[i], snap.raw.q_deg[i] * kDegToRad, false);
     std::ignore = set_state(joint_vel_state_[i], snap.raw.qd_deg_s[i] * kDegToRad, false);
-    std::ignore = set_state(joint_eff_state_[i], snap.raw.tau_nm[i], false);
+    std::ignore = set_state(joint_eff_state_[i], snap.raw.tau_raw[i] * torque_scale_[i], false);
+    std::ignore =
+      set_state(joint_eff_target_state_[i], snap.raw.tau_target_raw[i] * torque_scale_[i], false);
   }
 
   const bool busy = cmd_worker_->isGripperBusy();

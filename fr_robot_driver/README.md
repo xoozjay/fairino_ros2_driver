@@ -90,7 +90,7 @@ ros2_control 接口（mock 与真机同名）：
 
 | 接口 | 真机 | mock |
 |---|---|---|
-| 6 个关节 `<p><joint>`：命令 `position`；状态 `position`、`velocity`、`effort`（关节当前扭矩，N·m） | 插件 | 回环；`effort` 恒 0 |
+| 6 个关节 `<p><joint>`：命令 `position`；状态 `position`、`velocity`、`effort`（反馈扭矩）、`effort_target`（控制箱的指令扭矩，只在 `/dynamic_joint_states`），均为关节侧 N·m | 插件 | 回环；两个扭矩恒 0 |
 | `<p>fr_status/fault_class`（状态） | 0 正常 / 1 机器人故障或保护停止 / 2 急停 / 3 通信故障；只反映本机，不含联动急停 | 恒 0；`mock_gpio_commands` 时可写 |
 | `<p>speed_scaling/speed_scaling_factor`（状态） | 1.0；夹爪忙时 0.0（JTC 轨迹时间停住） | 恒 1.0；同上 |
 | `<p>left_finger_joint`（`gripper:=pgi140`）：状态 `position`（m，单侧行程 0–0.04）、`velocity`（恒 0） | 插件 | 另有命令 `position`、`max_effort` |

@@ -66,6 +66,9 @@
       <state_interface name="effort">
         <param name="initial_value">0.0</param>
       </state_interface>
+      <state_interface name="effort_target">
+        <param name="initial_value">0.0</param>
+      </state_interface>
     </joint>
   </xacro:macro>
 

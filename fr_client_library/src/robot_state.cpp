@@ -16,7 +16,8 @@ RobotState extractRobotState(const RawStateFrame & raw)
   s.frame_cnt = raw.frame_cnt;
   std::copy_n(raw.jt_cur_pos, 6, s.q_deg.begin());
   std::copy_n(raw.actual_qd, 6, s.qd_deg_s.begin());
-  std::copy_n(raw.jt_cur_tor, 6, s.tau_nm.begin());
+  std::copy_n(raw.jt_cur_tor, 6, s.tau_raw.begin());
+  std::copy_n(raw.jt_tgt_tor, 6, s.tau_target_raw.begin());
   std::copy_n(raw.flange_cur_pos, 6, s.flange_pose.begin());
   s.main_code = raw.main_code;
   s.sub_code = raw.sub_code;

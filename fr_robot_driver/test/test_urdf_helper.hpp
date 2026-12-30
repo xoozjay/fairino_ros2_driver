@@ -174,36 +174,42 @@ inline std::string makeFairino5Urdf(const UrdfOptions & opt)
       <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="effort"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="effort_target"><param name="initial_value">0.0</param></state_interface>
     </joint>
     <joint name=")" << p << R"(shoulder_lift_joint">
       <command_interface name="position"><param name="initial_value">0.0</param></command_interface>
       <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="effort"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="effort_target"><param name="initial_value">0.0</param></state_interface>
     </joint>
     <joint name=")" << p << R"(elbow_joint">
       <command_interface name="position"><param name="initial_value">0.0</param></command_interface>
       <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="effort"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="effort_target"><param name="initial_value">0.0</param></state_interface>
     </joint>
     <joint name=")" << p << R"(wrist_1_joint">
       <command_interface name="position"><param name="initial_value">0.0</param></command_interface>
       <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="effort"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="effort_target"><param name="initial_value">0.0</param></state_interface>
     </joint>
     <joint name=")" << p << R"(wrist_2_joint">
       <command_interface name="position"><param name="initial_value">0.0</param></command_interface>
       <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="effort"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="effort_target"><param name="initial_value">0.0</param></state_interface>
     </joint>
     <joint name=")" << p << R"(wrist_3_joint">
       <command_interface name="position"><param name="initial_value">0.0</param></command_interface>
       <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="velocity"><param name="initial_value">0.0</param></state_interface>
       <state_interface name="effort"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="effort_target"><param name="initial_value">0.0</param></state_interface>
     </joint>
 )";
   if (opt.has_gripper) {
